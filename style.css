@@ -160,8 +160,9 @@ a { color: var(--info); }
   display: flex; align-items: center; gap: 2px;
 }
 .me-text { flex: 1; min-width: 0; }
-.me-text b { display: block; color: #fff; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-text b { display: block; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .me-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side .me-text b { color: #fff; }
 .side .icon-btn { color: var(--side-text); width: 34px; height: 34px; }
 .side .icon-btn:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .topbar, .tabbar { display: none; }
@@ -371,7 +372,10 @@ table.list td.num, table.list th.num { text-align: right; font-variant-numeric: 
 /* ── Bantuan ───────────────────────────────────────────── */
 .faq details { border-bottom: 1px solid var(--line); padding: 13px 4px; }
 .faq details:last-child { border-bottom: 0; }
-.faq summary { cursor: pointer; font-weight: 600; }
+.faq summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; gap: 12px; align-items: flex-start; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; margin-left: auto; color: var(--faint); font-weight: 400; font-size: 20px; line-height: 1; }
+.faq details[open] summary::after { content: "−"; }
 .faq details p, .faq details ol, .faq details ul { margin: 8px 0 0; color: var(--text-2); }
 .faq li { margin-bottom: 4px; }
 
