@@ -19,6 +19,16 @@
       <label class="field"><span>Email</span><input type="email" name="email" autocomplete="username" required></label>
       <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
       <button class="btn primary" type="submit">Masuk</button>
+      <button class="login-link" type="button" id="forgot">Lupa password atau belum punya password?</button>
+    </form>
+    <form class="login-card" id="pass-form" hidden>
+      <img src="assets/logo.png" alt="D04">
+      <h1>Buat password baru</h1>
+      <p class="sub" id="pass-email"></p>
+      <div class="login-error" id="pass-error" hidden></div>
+      <label class="field"><span>Password baru</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="field"><span>Ulangi password baru</span><input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary" type="submit">Simpan password</button>
     </form>
   </div>
 

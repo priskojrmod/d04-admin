@@ -1023,7 +1023,8 @@
     $("#app").hidden = true; $("#login").hidden = false;
     $("#layer").innerHTML = "";
     const err = $("#login-error");
-    err.hidden = !message; err.textContent = message || "";
+    err.hidden = !message; err.textContent = message || ""; err.classList.remove("ok");
+    $("#pass-form").hidden = true; $("#login-form").hidden = false;
     $("#login-form [name=email]").focus();
   }
 
@@ -1054,9 +1055,90 @@
     finally { btn.disabled = false; btn.textContent = "Masuk"; }
   });
   $("#logout").onclick = () => signOut();
+
+  // ════════════════════════════════════════════════════════ lupa / buat password
+  // Link di email membawa admin kembali ke panel dengan sesi sementara (#...type=recovery),
+  // lalu admin mengetik password barunya sendiri.
+  const PANEL_URL = location.origin + location.pathname;
+
+  function loginMessage(text, ok) {
+    const err = $("#login-error");
+    err.hidden = !text; err.textContent = text || ""; err.classList.toggle("ok", !!ok);
+  }
+
+  $("#forgot").onclick = async () => {
+    const input = $("#login-form [name=email]");
+    const email = input.value.trim();
+    if (!email || !input.checkValidity()) { loginMessage("Isi email dulu di kolom Email, lalu klik link ini lagi."); input.focus(); return; }
+    const btn = $("#forgot");
+    btn.disabled = true;
+    try {
+      const res = await call(`${BASE}/auth/v1/recover?redirect_to=${encodeURIComponent(PANEL_URL)}`, {
+        method: "POST", headers: { apikey: KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+      });
+      if (!res.ok) throw new ApiError(friendly(await res.json().catch(() => ({})), res.status));
+      loginMessage(`Link untuk membuat password sudah dikirim ke ${email}. Buka email itu (cek juga folder Spam), lalu klik linknya.`, true);
+    } catch (e) { loginMessage(e.message); }
+    finally { btn.disabled = false; }
+  };
+
+  function showPassForm(message) {
+    $("#login-form").hidden = true; $("#pass-form").hidden = false;
+    $("#pass-email").textContent = session?.user?.email ? `Untuk akun ${session.user.email}` : "";
+    const err = $("#pass-error");
+    err.hidden = !message; err.textContent = message || "";
+    $("#pass-form [name=password]").focus();
+  }
+
+  $("#pass-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target).entries());
+    if (f.password !== f.password2) { showPassForm("Kedua password tidak sama. Ketik ulang."); return; }
+    const btn = e.target.querySelector("button");
+    btn.disabled = true; btn.textContent = "Menyimpan…";
+    try {
+      await request("/auth/v1/user", { method: "PUT", body: { password: f.password } });
+      e.target.reset();
+      $("#pass-form").hidden = true; $("#login-form").hidden = false;
+      toast("Password tersimpan.");
+      await start();
+    } catch (err) {
+      const m = /same|different/i.test(err.message) ? "Password baru tidak boleh sama dengan yang lama."
+        : /weak|at least|characters/i.test(err.message) ? "Password terlalu lemah. Pakai minimal 8 karakter, campur huruf dan angka." : err.message;
+      showPassForm(m);
+    } finally { btn.disabled = false; btn.textContent = "Simpan password"; }
+  });
+
+  // Membaca hasil klik link email. Mengembalikan true bila admin harus membuat password dulu.
+  async function readEmailLink() {
+    const h = location.hash.slice(1);
+    if (!/(^|&)(access_token|error)=/.test(h)) return false;
+    const p = new URLSearchParams(h);
+    history.replaceState(null, "", PANEL_URL);
+    if (p.get("error")) {
+      const expired = /expired|invalid/i.test(p.get("error_code") + " " + p.get("error_description"));
+      $("#login").hidden = false; $("#app").hidden = true;
+      loginMessage(expired ? "Link sudah kedaluwarsa atau sudah dipakai. Klik \"Lupa password\" untuk minta link baru." : "Link tidak bisa dipakai. Minta link baru.");
+      return true;
+    }
+    if (p.get("type") !== "recovery" && p.get("type") !== "invite") return false;
+    session = {
+      access_token: p.get("access_token"), refresh_token: p.get("refresh_token"),
+      expires_at: Number(p.get("expires_at")) || Math.floor(Date.now() / 1000) + Number(p.get("expires_in") || 3600),
+      user: {},
+    };
+    try {
+      const u = await request("/auth/v1/user");
+      session.user = { id: u.id, email: u.email };
+      localStorage.setItem(SKEY, JSON.stringify(session));
+    } catch (e) { session = null; localStorage.removeItem(SKEY); $("#login").hidden = false; loginMessage(e.message); return true; }
+    $("#app").hidden = true; $("#login").hidden = false;
+    showPassForm();
+    return true;
+  }
   window.addEventListener("hashchange", () => { if (session && !$("#app").hidden) route(); });
   // Angka di menu diperbarui tiap 2 menit selama panel terbuka.
   setInterval(() => { if (session && !document.hidden && !$("#app").hidden) loadDash().catch(() => {}); }, 120_000);
 
-  start();
+  readEmailLink().then((handled) => { if (!handled) start(); });
 })();

@@ -51,6 +51,9 @@ a { color: var(--info); }
 .login-card p.sub { color: var(--muted); margin: 0 0 22px; }
 .login-card .btn { width: 100%; justify-content: center; margin-top: 6px; padding: 11px; }
 .login-error { background: var(--danger-soft); color: var(--danger); padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 14px; }
+.login-error.ok { background: var(--ok-soft); color: var(--ok); }
+.login-link { display: block; margin: 14px auto 0; background: none; border: 0; padding: 4px; color: var(--info); font-size: 14px; cursor: pointer; }
+.login-link:hover { text-decoration: underline; }
 
 /* ── Kerangka ──────────────────────────────────────────── */
 .app { display: grid; grid-template-columns: 228px 1fr; min-height: 100%; }
