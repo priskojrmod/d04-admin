@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>D04 Admin</title>
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Masuk -->
+  <div class="login" id="login" hidden>
+    <form class="login-card" id="login-form" autocomplete="on">
+      <img src="assets/logo.png" alt="D04">
+      <h1>D04 Admin</h1>
+      <p class="sub">Kelola member Dzerofour Patch</p>
+      <div class="login-error" id="login-error" hidden></div>
+      <label class="field"><span>Email</span><input type="email" name="email" autocomplete="username" required></label>
+      <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Masuk</button>
+    </form>
+  </div>
+
+  <!-- Aplikasi -->
+  <div class="app" id="app" hidden>
+    <nav class="side">
+      <div class="brand"><img src="assets/logo.png" alt="D04"><span>ADMIN</span></div>
+      <button class="nav" data-go="beranda"><span class="ico">⌂</span>Beranda</button>
+      <button class="nav" data-go="order"><span class="ico">▤</span>Order<span class="count" data-count="orders_pending"></span></button>
+      <button class="nav" data-go="member"><span class="ico">☺</span>Member<span class="count" data-count="accounts_unsent"></span></button>
+      <button class="nav" data-go="pengingat"><span class="ico">◔</span>Pengingat<span class="count" data-count="reminders_wa"></span></button>
+      <button class="nav" data-go="pemasukan"><span class="ico">＄</span>Pemasukan</button>
+      <div class="sep"></div>
+      <button class="nav" data-go="produk"><span class="ico">▣</span>Produk &amp; Harga</button>
+      <button class="nav" data-go="tim"><span class="ico">★</span>Tim</button>
+      <button class="nav" data-go="aktivitas"><span class="ico">≡</span>Aktivitas</button>
+      <button class="nav" data-go="pengaturan"><span class="ico">⚙</span>Pengaturan</button>
+      <button class="nav" data-go="bantuan"><span class="ico">?</span>Bantuan</button>
+      <div class="me"><b id="me-name"></b><span id="me-email"></span><br><button id="logout" type="button">Keluar</button></div>
+    </nav>
+    <main class="main" id="page"></main>
+  </div>
+
+  <div id="layer"></div>
+  <div class="toasts" id="toasts"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
