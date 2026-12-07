@@ -155,6 +155,65 @@
     },
   };
 
+  // ════════════════════════════════════════════════════════ bukti bayar (bucket privat `proofs`)
+  // Link file selalu dibuat baru saat dibuka (link bertanda tangan kedaluwarsa dalam 1 jam).
+  const isPdf = (path) => /\.pdf$/i.test(path);
+  const WEB_IMAGE = ["image/jpeg", "image/png", "image/webp"];
+  const MAX_PROOF = 8 * 1024 * 1024;
+
+  async function signedUrl(path) {
+    const url = (await db.sign([path]))[path];
+    if (!url) throw new ApiError("File bukti tidak ditemukan di penyimpanan.");
+    return url;
+  }
+
+  // Foto besar diperkecil (sisi terpanjang 2000 px, JPEG) supaya cepat dibuka di HP. Format yang tidak bisa dibaca
+  // browser (mis. HEIC di Chrome) dikirim apa adanya bila memang format web; selain itu ditolak dengan pesan jelas.
+  async function shrinkImage(file) {
+    const looksImage = /^image\//.test(file.type) || /\.(heic|heif|jpe?g|png|webp|gif|bmp|avif|tiff?)$/i.test(file.name);
+    if (!looksImage) throw new ApiError("Pilih file gambar (foto atau screenshot bukti transfer).");
+    let bmp;
+    try { bmp = await createImageBitmap(file); }
+    catch {
+      if (WEB_IMAGE.includes(file.type) && file.size <= MAX_PROOF) return file;
+      throw new ApiError("Gambar ini tidak bisa dibaca browser. Ambil screenshot gambarnya (hasilnya PNG/JPG), lalu lampirkan screenshot itu.");
+    }
+    const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && WEB_IMAGE.includes(file.type) && file.size <= 3 * 1024 * 1024) { bmp.close?.(); return file; }
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(bmp.width * scale); cv.height = Math.round(bmp.height * scale);
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    g.drawImage(bmp, 0, 0, cv.width, cv.height);
+    bmp.close?.();
+    const out = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.88));
+    if (!out) throw new ApiError("Gambar tidak bisa diproses. Coba gambar lain.");
+    return out;
+  }
+
+  // Admin melampirkan bukti yang dikirim member lewat WhatsApp: unggah ke manual/<id order>/ lalu tempel ke order.
+  async function uploadProof(orderId, file) {
+    const blob = await shrinkImage(file);
+    if (blob.size > MAX_PROOF) throw new ApiError("Gambar terlalu besar (maks. 8 MB).");
+    const type = WEB_IMAGE.includes(blob.type) ? blob.type : "image/jpeg";
+    const path = `manual/${orderId}/${Date.now()}.${type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg"}`;
+    if (!session) throw new ApiError("Silakan masuk dulu.");
+    if (session.expires_at * 1000 - Date.now() < 60_000) await refresh();
+    const res = await call(`${BASE}/storage/v1/object/proofs/${path}`, {
+      method: "POST", body: blob,
+      headers: { apikey: KEY, Authorization: "Bearer " + session.access_token, "Content-Type": type, "x-upsert": "false" },
+    });
+    if (!res.ok) throw new ApiError(friendly(await res.json().catch(() => ({})), res.status));
+    return db.rpc("attach_proof", { p_order: orderId, p_path: path });
+  }
+
+  // Menghapus file bukti bayar (dipakai saat member dihapus). Gagal di sini tidak membatalkan penghapusan data.
+  async function removeProofFiles(paths) {
+    for (let i = 0; i < paths.length; i += 100) {
+      await request("/storage/v1/object/proofs", { method: "DELETE", body: { prefixes: paths.slice(i, i + 100) } });
+    }
+  }
+
   // ════════════════════════════════════════════════════════ tampilan umum
   function toast(msg, err) {
     const el = document.createElement("div");
@@ -423,6 +482,7 @@
     const inc = (o) => ["IDR", "USD"].filter((c) => o?.[c]).map((c) => money(c, o[c])).join("<br>") || "Rp 0";
     const todo = [];
     if (d.orders_pending) todo.push([`Periksa <b>${d.orders_pending}</b> order baru`, "order", "Buka Order"]);
+    if (d.orders_no_proof) todo.push([`Tagih bukti bayar dari <b>${d.orders_no_proof}</b> order`, "order/tanpa-bukti", "Tagih"]);
     if (d.accounts_unsent) todo.push([`Kirim data login ke <b>${d.accounts_unsent}</b> member`, "member/belum-kirim", "Buka Member"]);
     if (d.reminders_wa) todo.push([`Kirim <b>${d.reminders_wa}</b> pengingat lewat WhatsApp`, "pengingat", "Buka Pengingat"]);
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric" }).format(new Date()));
@@ -454,9 +514,36 @@
   };
 
   // ── Order ───────────────────────────────────────────────
+  // Ubin bukti bayar. Gambar tampil sebagai pratinjau; klik membuka jendela dengan link baru.
+  const proofTiles = (paths, urls, small) => (paths || []).map((p) => {
+    const u = urls[p], cls = `proof${small ? " sm" : ""}`;
+    if (isPdf(p)) return `<button type="button" class="${cls}" data-proof-path="${esc(p)}" title="Buka PDF">PDF</button>`;
+    return `<button type="button" class="${cls}" data-proof-path="${esc(p)}" title="Lihat bukti"${u ? ` style="background-image:url('${esc(u)}')"` : ""}>${u ? "" : "Bukti"}</button>`;
+  }).join("");
+
+  // Order berbayar yang belum punya bukti bayar (sama dengan order_needs_proof_ di database).
+  const needsProof = (o) => ["pending", "approved"].includes(o.status) && !(o.proof_paths || []).length
+    && Number(o.list_price) > 0 && Number(o.agreed_price ?? o.list_price) > 0;
+  const orderPrice = (o) => o.status === "approved" ? o.agreed_price : o.list_price;
+
+  function waProofText(o) {
+    return [`Halo ${o.name || ""}, terima kasih sudah order ${o.product_name} (no. order ${o.code || "#" + o.id}).`, "",
+      `Bukti pembayaran ${money(o.currency, orderPrice(o))} untuk order ini belum kami terima. Form order sebelumnya sempat bermasalah sehingga gambar tidak bisa diunggah, mohon maaf ya.`, "",
+      "Mohon balas chat ini dengan foto atau screenshot bukti transfer. Terima kasih!"].join("\n");
+  }
+
+  // Tombol Tagih & Lampirkan untuk order tanpa bukti bayar.
+  const proofAsk = (o, compact) => `<div class="proof-actions">
+      ${o.whatsapp ? `<button type="button" class="btn wa sm" data-ask-proof="${o.id}">${o.proof_requested_at ? "Tagih lagi" : "Tagih bukti bayar"}</button>` : ""}
+      <button type="button" class="btn sm" data-attach-proof="${o.id}">Lampirkan bukti</button>
+      ${!compact && o.proof_requested_at ? `<span class="faint">Ditagih ${ago(o.proof_requested_at)}</span>` : ""}</div>`;
+
+  const ORDER_STATUS = { pending: ["Menunggu", "warn"], approved: ["Disetujui", "ok"], rejected: ["Ditolak", "danger"] };
+  const orderStatusBadge = (s) => { const [l, c] = ORDER_STATUS[s] || [s, ""]; return `<span class="badge ${c}">${l}</span>`; };
+
   pages.order = async (tab = "menunggu") => {
     const form = setting("form_url");
-    const tabs = [["menunggu", "Menunggu", S.dash?.orders_pending], ["disetujui", "Disetujui"], ["ditolak", "Ditolak"]];
+    const tabs = [["menunggu", "Menunggu", S.dash?.orders_pending], ["tanpa-bukti", "Tanpa bukti", S.dash?.orders_no_proof], ["disetujui", "Disetujui"], ["ditolak", "Ditolak"]];
     const top = head("Order", "Order dari Google Form. Periksa bukti bayar, lalu setujui atau tolak.",
       form ? `<button class="btn" data-copy="${esc(form)}">Salin link form order</button>` : "") +
       `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>`;
@@ -468,30 +555,92 @@
         : `<div class="card">${empty("Tidak ada order yang menunggu", "Order baru dari Google Form akan muncul di sini.")}</div>`);
       return;
     }
+
+    if (tab === "tanpa-bukti") {
+      const rows = (await db.get("order_list", "status=in.(pending,approved)&proof_paths=eq.{}&list_price=gt.0&order=submitted_at.asc")).filter(needsProof);
+      page().innerHTML = top + `<div class="note mb">Order berbayar yang belum ada bukti bayarnya. Klik <b>Tagih bukti bayar</b> untuk membuka WhatsApp dengan pesan yang sudah terisi.
+          Setelah member membalas dengan foto atau screenshot, simpan gambarnya lalu klik <b>Lampirkan bukti</b>.</div>
+        <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr>
+          <th>Order</th><th>Pembeli</th><th>Produk</th><th class="num">Harga</th><th>Bukti bayar</th></tr></thead><tbody>
+          ${rows.map((o) => `<tr class="${o.customer_id ? "click" : ""}" ${o.customer_id ? `data-member="${o.customer_id}"` : ""}>
+            <td class="nowrap">${fmtDate(o.submitted_at)}<div class="cell-sub mono">${esc(o.code || "")}</div><div>${orderStatusBadge(o.status)}</div></td>
+            <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div><div class="cell-sub">${esc(o.whatsapp || "Tanpa nomor WA")}</div></td>
+            <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+            <td class="num nowrap">${money(o.currency, orderPrice(o))}</td>
+            <td>${o.proof_requested_at ? `<div class="cell-sub">Ditagih ${ago(o.proof_requested_at)}</div>` : `<div class="cell-sub">Belum ditagih</div>`}${proofAsk(o, true)}</td></tr>`).join("")}
+          </tbody></table>` : empty("Semua order sudah ada bukti bayarnya", "Tidak ada yang perlu ditagih.")}</div>`;
+      return;
+    }
+
     const status = tab === "ditolak" ? "rejected" : "approved";
     const orders = await db.get("order_list", `status=eq.${status}&order=decided_at.desc&limit=200`);
+    const urls = await db.sign(orders.flatMap((o) => (o.proof_paths || []).filter((p) => !isPdf(p)))).catch(() => ({}));
     page().innerHTML = top + `<div class="card table-wrap">${orders.length ? `<table class="list"><thead><tr>
-        <th>Diputuskan</th><th>Pembeli</th><th>Produk</th><th class="num">Harga</th><th>${status === "rejected" ? "Alasan" : "Oleh"}</th><th></th></tr></thead><tbody>
+        <th>Diputuskan</th><th>Pembeli</th><th>Produk</th><th class="num">Harga</th><th>Bukti bayar</th><th>${status === "rejected" ? "Alasan" : "Oleh"}</th><th></th></tr></thead><tbody>
         ${orders.map((o) => `<tr class="${o.customer_id ? "click" : ""}" ${o.customer_id ? `data-member="${o.customer_id}"` : ""}>
           <td class="nowrap">${fmtDateTime(o.decided_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
           <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div></td>
           <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
           <td class="num nowrap">${status === "approved" ? money(o.currency, o.agreed_price) : `<span class="faint">${money(o.currency, o.list_price)}</span>`}</td>
+          <td>${(o.proof_paths || []).length ? `<div class="proofs inline">${proofTiles(o.proof_paths, urls, true)}</div>`
+            : needsProof(o) ? `<span class="badge warn">Belum ada</span>${proofAsk(o, true)}` : `<span class="faint">—</span>`}</td>
           <td>${status === "rejected" ? esc(o.reject_reason || "") : esc(o.decided_by_name || "—")}</td>
           <td class="right">${status === "rejected" ? `<button class="btn sm" data-reopen="${o.id}">Buka lagi</button>` : ""}</td></tr>`).join("")}
         </tbody></table>` : empty(status === "rejected" ? "Belum ada order yang ditolak" : "Belum ada order yang disetujui")}</div>
         <p class="faint">Menampilkan 200 order terakhir.</p>`;
   };
 
+  // Jendela bukti bayar. Gambar ditampilkan langsung; PDF (order lama) ditampilkan di dalam panel bila browser
+  // mendukung, selain itu (mis. Chrome di HP) bisa diunduh lalu dibuka di HP.
+  async function viewProof(path) {
+    let url;
+    try { url = await signedUrl(path); } catch (e) { return toast(e.message, true); }
+    if (!isPdf(path)) {
+      return modal({ title: "Bukti pembayaran", wide: true, body: `<img class="full" src="${esc(url)}" alt="Bukti pembayaran">
+        <p class="mt"><a href="${esc(url)}" target="_blank" rel="noopener">Buka gambar di tab baru</a></p>` });
+    }
+    const inline = navigator.pdfViewerEnabled === true;
+    const name = path.split("/").pop();
+    const r = await modal({
+      title: "Bukti pembayaran (PDF)", wide: true,
+      body: inline ? `<iframe class="pdf" src="${esc(url)}#view=FitH" title="Bukti pembayaran"></iframe>`
+        : `<div class="note">Browser ini tidak bisa menampilkan PDF di dalam panel. Klik <b>Unduh PDF</b>, lalu buka filenya dari notifikasi unduhan.</div>`,
+      buttons: [{ label: "Tutup", value: null }, { label: "Unduh PDF", value: "dl", cls: "primary" }],
+    });
+    if (r?.value !== "dl") return;
+    try {
+      const res = await call(await signedUrl(path));
+      if (!res.ok) throw new ApiError("File tidak bisa diunduh.");
+      const blobUrl = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a"); a.href = blobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (e) { toast(e.message || String(e), true); }
+  }
+
+  async function askProof(id, btn) {
+    const o = (await db.get("order_list", `id=eq.${id}`))[0];
+    if (!o) return toast("Order tidak ditemukan.", true);
+    if (!openWa(o.whatsapp, waProofText(o))) return;
+    const ok = await busy(btn, () => db.rpc("mark_proof_requested", { p_order: id, p_via: "whatsapp" }).then(() => true));
+    if (ok) { toast("WhatsApp dibuka. Tekan kirim di WhatsApp."); changed(); if (current.name === "order") rerender(); }
+  }
+
+  function attachProof(id, btn) {
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = "image/*";
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const ok = await busy(btn, () => uploadProof(id, file).then(() => true));
+      if (ok) { toast("Bukti bayar dilampirkan."); changed(); if (current.name === "order") rerender(); else { const dr = $(".drawer"); if (dr) drawMember(dr, dr.dataset.id); } }
+    };
+    input.click();
+  }
+
   function orderCard(o, urls) {
     const blocked = String(o.note || "").startsWith("PELANGGAN DIBLOKIR");
     const free = Number(o.list_price) === 0;
-    const proofs = (o.proof_paths || []).map((p) => {
-      const u = urls[p];
-      if (!u) return `<span class="proof">Bukti</span>`;
-      return /\.pdf$/i.test(p) ? `<a class="proof" href="${esc(u)}" target="_blank" rel="noopener">PDF</a>`
-        : `<span class="proof" data-proof="${esc(u)}" style="background-image:url('${esc(u)}')"></span>`;
-    }).join("");
+    const proofs = proofTiles(o.proof_paths, urls);
     return `<div class="card order" data-order="${o.id}">
       <div class="body">
         <div class="top"><span class="badge mono">${esc(o.code || "#" + o.id)}</span>${typeBadge(o.order_type)}<span class="faint">${ago(o.submitted_at)}</span></div>
@@ -504,7 +653,8 @@
           ${o.legacy_email && o.legacy_email !== o.email ? `<dt>Email lama</dt><dd>${esc(o.legacy_email)}</dd>` : ""}
           ${o.note ? `<dt>Catatan</dt><dd>${blocked ? `<span class="badge danger">Diblokir</span> ` : ""}${esc(o.note)}</dd>` : ""}
         </dl>
-        ${proofs ? `<div class="proofs">${proofs}</div>` : free ? "" : `<div class="note warn mt">Pembeli tidak melampirkan bukti bayar.</div>`}
+        ${proofs ? `<div class="proofs">${proofs}</div>` : free ? ""
+          : `<div class="note warn mt">Belum ada bukti bayar.${o.proof_requested_at ? ` Sudah ditagih ${ago(o.proof_requested_at)}.` : " Tagih lewat WhatsApp, lalu lampirkan gambar yang dikirim member."}</div>${proofAsk(o, true)}`}
       </div>
       <div class="decide">
         <div class="price-line"><span class="muted">Harga daftar</span><span class="v">${money(o.currency, o.list_price)}</span></div>
@@ -525,8 +675,10 @@
     if (!o) return toast("Order tidak ditemukan.", true);
     const price = parseMoney(o.currency, card.querySelector("[name=price]").value);
     if (price === null || price < 0) return toast("Isi harga yang dibayar dengan angka.", true);
+    const noProof = price > 0 && !(o.proof_paths || []).length;
     const ok = await confirmBox("Setujui order?",
-      `<b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>`, "Setujui");
+      `<b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>` +
+      (noProof ? `</p><div class="note warn">Order ini <b>belum ada bukti bayar</b>. Setujui hanya bila uangnya sudah kamu cek masuk ke rekening/PayPal.</div><p>` : ""), "Setujui");
     if (!ok) return;
     const res = await busy(btn, () => db.rpc("approve_order", { p_order: id, p_price: price }));
     if (!res) return;
@@ -696,6 +848,11 @@
           ${m.banned ? `<button class="btn" data-ban="0">Buka blokir</button>`
             : `<p class="muted" style="margin:0 0 10px">Untuk pelanggaran seperti menjual atau meminjamkan akun. Member yang diblokir tidak bisa masuk ke launcher.</p><button class="btn danger" data-ban="1">Blokir member ini</button>`}
         </div>
+
+        <div class="card pad danger-zone"><h3>Hapus member</h3>
+          <p class="muted" style="margin:0 0 10px">Menghapus member ini beserta <b>semua datanya</b>: akses, akun login launcher, order, bukti bayar, dan riwayatnya. Tidak bisa dibatalkan.</p>
+          <button class="btn danger" data-delete-member>Hapus member ini</button>
+        </div>
       </div>`;
 
     $$("[data-close]", dr).forEach((b) => b.onclick = closeDrawer);
@@ -739,6 +896,38 @@
       }
     });
     $$("[data-grant]", dr).forEach((b) => b.onclick = async () => { if (await grantDialog(m.email, m.name)) drawMember(dr, id); });
+    $$("[data-delete-member]", dr).forEach((b) => b.onclick = () => deleteMember(m, b));
+  }
+
+  // Hapus member: semua data di database dan akun login (lewat delete_customer), lalu file bukti bayarnya.
+  async function deleteMember(m, btn) {
+    const r = await modal({
+      title: "Hapus member ini?",
+      body: `<p><b>${esc(m.name || m.email)}</b><br><span class="muted">${esc(m.email)}</span></p>
+        <div class="note danger mb">Yang dihapus permanen:<ul style="margin:6px 0 0;padding-left:18px">
+          <li>Semua akses (Exclusive Member dan toolkit). Member langsung tidak bisa masuk ke Dzerofour Launcher.</li>
+          <li>Akun login launcher, sesi, dan riwayat login.</li>
+          <li>Semua order dan file bukti bayarnya. Pemasukan dari order itu ikut hilang dari laporan.</li>
+          <li>Catatan pengingat dan data kontak.</li></ul></div>
+        <p class="muted">Bila dia member lama, data lamanya tetap ada sehingga dia bisa daftar ulang lagi. Catatan di menu Aktivitas tetap disimpan.</p>
+        <label class="field"><span>Ketik email member untuk konfirmasi</span><input type="text" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(m.email)}"></label>`,
+      buttons: [{ label: "Batal", value: null }, {
+        label: "Hapus permanen", value: true, cls: "danger solid", submit: true,
+        validate: (x) => (String(x.confirm || "").trim().toLowerCase() !== m.email ? "Email yang diketik tidak sama." : ""),
+      }],
+    });
+    if (!r) return;
+    const res = await busy(btn, () => db.rpc("delete_customer", { p_customer: m.id, p_confirm_email: r.data.confirm.trim() }));
+    if (!res) return;
+    let filesNote = "";
+    if ((res.paths || []).length) {
+      try { await removeProofFiles(res.paths); }
+      catch { filesNote = " File bukti bayar belum terhapus dari penyimpanan; beri tahu pemilik."; }
+    }
+    toast(`${res.email} dihapus: ${res.orders} order, ${res.periods} periode akses${res.login_deleted ? ", akun login" : ""}.${filesNote}`, !!filesNote);
+    closeDrawer();
+    changed();
+    rerender();
   }
 
   async function grantDialog(email, name, team = false) {
@@ -1045,12 +1234,18 @@
     page().innerHTML = head("Bantuan", "Panduan singkat pekerjaan sehari-hari.") + `<div class="card pad faq">
       ${q("Alur pembeli baru dari awal sampai selesai", `<ol>
         <li>Pembeli chat WhatsApp. Kirim <b>link form order</b> (tombol <b>Salin</b> ada di Beranda).</li>
-        <li>Pembeli mengisi form dan melampirkan bukti bayar. Order muncul di menu <b>Order</b>.</li>
+        <li>Pembeli mengisi form dan wajib melampirkan bukti bayar berupa gambar (foto atau screenshot). Order muncul di menu <b>Order</b>.</li>
         <li>Periksa bukti bayar (klik gambarnya untuk memperbesar). Cocokkan dengan mutasi rekening.</li>
         <li>Isi <b>Harga yang dibayar</b> bila berbeda dari harga daftar, lalu klik <b>Setujui</b>.</li>
         <li>Pilih <b>Kirim lewat Email</b> atau <b>Kirim lewat WhatsApp</b> untuk mengirim email dan password login.</li></ol>`)}
       ${q("Bukti bayar tidak jelas atau palsu", `<p>Klik <b>Tolak</b>, pilih alasannya. Pembeli tidak menerima pemberitahuan otomatis, jadi kabari lewat WhatsApp (tombol <b>Chat</b> di kartu order).</p>`)}
-      ${q("Salah menolak order", `<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
+      ${q("Order tanpa bukti bayar (tagih bukti bayar)", `<ol>
+        <li>Buka <b>Order → Tanpa bukti</b>. Di sini ada semua order berbayar yang belum ada bukti bayarnya, termasuk yang sudah disetujui.</li>
+        <li>Klik <b>Tagih bukti bayar</b>. WhatsApp terbuka dengan pesan yang sudah terisi; tekan kirim.</li>
+        <li>Setelah member membalas dengan foto atau screenshot, simpan gambarnya di HP/laptop, lalu klik <b>Lampirkan bukti</b> dan pilih gambar itu.</li>
+        <li>Bukti langsung muncul di kartu order dan order hilang dari daftar Tanpa bukti.</li></ol>`)}
+      ${q("Menghapus member", `<p>Buka member tersebut, gulir ke bawah, klik <b>Hapus member ini</b>, lalu ketik email member untuk konfirmasi. Semua akses, akun login launcher, order, bukti bayar, dan riwayatnya terhapus permanen dan tidak bisa dikembalikan. Untuk pelanggaran yang mungkin perlu dibuka lagi, pakai <b>Blokir</b> saja.</p>`)}
+      ${q("Salah menolak order",`<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
       ${q("Salah menyetujui order atau ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periode yang salah dan tulis alasannya. Bila uang dikembalikan, catat juga di kolom Catatan member. Pemasukan dari order itu tetap tercatat; beri tahu pemilik.</p>`)}
       ${q("Member lupa password atau tidak menerima email", `<p>Buka member tersebut, klik <b>Kirim ulang lewat Email</b> atau <b>Kirim ulang lewat WhatsApp</b>. Password baru dibuat otomatis. Bila email tidak masuk, minta member memeriksa folder Spam, atau kirim lewat WhatsApp.</p>`)}
       ${q("Member bilang tidak bisa masuk ke launcher", `<p>Buka member tersebut dan lihat <b>Riwayat login</b>:</p><ul>
@@ -1084,8 +1279,12 @@
     if (copyEl) { copy(copyEl.dataset.copy); return; }
     const waEl = t.closest("[data-wa]");
     if (waEl) { e.stopPropagation(); openWa(waEl.dataset.wa, ""); return; }
-    const pr = t.closest("[data-proof]");
-    if (pr) { modal({ title: "Bukti pembayaran", wide: true, body: `<img class="full" src="${esc(pr.dataset.proof)}" alt="Bukti pembayaran"><p class="mt"><a href="${esc(pr.dataset.proof)}" target="_blank" rel="noopener">Buka di tab baru</a></p>` }); return; }
+    const pr = t.closest("[data-proof-path]");
+    if (pr) { viewProof(pr.dataset.proofPath); return; }
+    const ask = t.closest("[data-ask-proof]");
+    if (ask) { askProof(Number(ask.dataset.askProof), ask); return; }
+    const att = t.closest("[data-attach-proof]");
+    if (att) { attachProof(Number(att.dataset.attachProof), att); return; }
     const ap = t.closest("[data-approve]");
     if (ap) { approveOrder(Number(ap.dataset.approve), ap); return; }
     const rj = t.closest("[data-reject]");
