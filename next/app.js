@@ -1,0 +1,1430 @@
+/* D04 Admin — panel admin membership Dzerofour Patch.
+ * Tanpa pustaka luar: berbicara langsung dengan Supabase (Auth, REST, Storage, Edge Functions).
+ * Semua data dilindungi di server: hanya akun di tabel `admins` yang bisa membaca atau mengubahnya. */
+(() => {
+  "use strict";
+
+  const CFG = window.D04_CONFIG || {};
+  const BASE = String(CFG.supabaseUrl || "").replace(/\/$/, "");
+  const KEY = CFG.publishableKey || "";
+  const MEMBER_PRODUCT = "dzerofour-patch";
+
+  // ════════════════════════════════════════════════════════ utilitas
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const ic = (name) => `<svg class="ic"><use href="#i-${name}"/></svg>`;
+  const canHover = window.matchMedia("(hover: hover)").matches; // komputer: boleh fokus otomatis ke kolom isian
+  const BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const BULAN_PANJANG = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  const TZ = "Asia/Jakarta";
+
+  const dtFmt = new Intl.DateTimeFormat("id-ID", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" });
+  const dtTimeFmt = new Intl.DateTimeFormat("id-ID", { timeZone: TZ, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const fmtDate = (iso) => (iso ? dtFmt.format(new Date(iso)) : "—");
+  const fmtDateTime = (iso) => (iso ? dtTimeFmt.format(new Date(iso)).replace(/\./g, ":") : "—");
+  // Tanggal tanpa jam ("2027-05-07") ditulis apa adanya, tanpa geser zona waktu.
+  const fmtDay = (d, long) => {
+    if (!d) return "—";
+    const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number);
+    return `${dd} ${(long ? BULAN_PANJANG : BULAN)[m - 1]} ${y}`;
+  };
+  const addDays = (d, n) => {
+    const t = new Date(String(d).slice(0, 10) + "T00:00:00Z");
+    t.setUTCDate(t.getUTCDate() + n);
+    return t.toISOString().slice(0, 10);
+  };
+  const todayWib = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+  const ago = (iso) => {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (s < 60) return "baru saja";
+    if (s < 3600) return `${Math.floor(s / 60)} menit lalu`;
+    if (s < 86400) return `${Math.floor(s / 3600)} jam lalu`;
+    if (s < 86400 * 7) return `${Math.floor(s / 86400)} hari lalu`;
+    return fmtDate(iso);
+  };
+  const money = (cur, n) => {
+    const v = Number(n || 0);
+    return cur === "USD"
+      ? "$" + v.toLocaleString("en-US", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 })
+      : "Rp " + v.toLocaleString("id-ID", { maximumFractionDigits: 0 });
+  };
+  const parseMoney = (cur, s) => {
+    const t = String(s ?? "").trim();
+    if (t === "") return null;
+    if (cur === "USD") { const v = Number(t.replace(/[^0-9.,]/g, "").replace(",", ".")); return isFinite(v) ? v : null; }
+    const v = Number(t.replace(/[^0-9]/g, ""));
+    return isFinite(v) ? v : null;
+  };
+  const daysText = (n) => (n == null ? "" : n > 0 ? `sisa ${n} hari` : n === 0 ? "hari terakhir" : `habis ${-n} hari lalu`);
+  const waNumber = (raw) => {
+    let d = String(raw || "").replace(/\D/g, "");
+    if (d.startsWith("0")) d = "62" + d.slice(1);
+    else if (d.startsWith("8")) d = "62" + d;
+    return d.length >= 9 ? d : "";
+  };
+  const openWa = (number, text) => {
+    const n = waNumber(number);
+    if (!n) { toast("Nomor WhatsApp tidak valid.", true); return false; }
+    window.open(`https://wa.me/${n}${text ? "?text=" + encodeURIComponent(text) : ""}`, "_blank", "noopener");
+    return true;
+  };
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    }
+    toast("Disalin.");
+  };
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+  // ════════════════════════════════════════════════════════ koneksi Supabase
+  class ApiError extends Error {}
+  const SKEY = "d04admin.session";
+  let session = null;
+  try { session = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch { session = null; }
+  let refreshing = null;
+
+  const friendly = (data, status) => {
+    const raw = (data && (data.message || data.msg || data.error_description || data.error)) || "";
+    const m = String(raw);
+    if (/invalid login credentials/i.test(m)) return "Email atau password salah.";
+    if (/email not confirmed/i.test(m)) return "Email akun ini belum dikonfirmasi. Hubungi pemilik.";
+    if (/jwt expired|invalid jwt|session/i.test(m) && status === 401) return "Sesi berakhir. Silakan masuk lagi.";
+    if (/hanya admin/i.test(m) || status === 403) return m || "Hanya admin yang boleh melakukan ini.";
+    if (status === 429) return "Terlalu banyak percobaan. Tunggu beberapa menit.";
+    if (status >= 500 && !m) return "Server sedang bermasalah. Coba lagi sebentar lagi.";
+    return m || `Terjadi kesalahan (kode ${status}).`;
+  };
+
+  async function call(url, opts) {
+    try { return await fetch(url, opts); }
+    catch { throw new ApiError("Tidak bisa terhubung ke server. Periksa koneksi internet lalu coba lagi."); }
+  }
+
+  async function authToken(grant, body) {
+    const res = await call(`${BASE}/auth/v1/token?grant_type=${grant}`, {
+      method: "POST", headers: { apikey: KEY, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(friendly(data, res.status));
+    session = {
+      access_token: data.access_token, refresh_token: data.refresh_token,
+      expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
+      user: { id: data.user?.id, email: data.user?.email },
+    };
+    localStorage.setItem(SKEY, JSON.stringify(session));
+    return session;
+  }
+
+  function refresh() {
+    if (!session?.refresh_token) return Promise.reject(new ApiError("Sesi berakhir. Silakan masuk lagi."));
+    refreshing = refreshing || authToken("refresh_token", { refresh_token: session.refresh_token })
+      .catch((e) => { signOut("Sesi berakhir. Silakan masuk lagi."); throw e; })
+      .finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
+  async function request(path, opts = {}, retry = true) {
+    if (!session) throw new ApiError("Silakan masuk dulu.");
+    if (session.expires_at * 1000 - Date.now() < 60_000) await refresh();
+    const res = await call(BASE + path, {
+      method: opts.method || "GET",
+      headers: { apikey: KEY, Authorization: "Bearer " + session.access_token, "Content-Type": "application/json", ...(opts.headers || {}) },
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    });
+    if (res.status === 401 && retry) { await refresh(); return request(path, opts, false); }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
+    if (!res.ok) throw new ApiError(friendly(data, res.status));
+    return data;
+  }
+
+  const db = {
+    get: (table, query = "") => request(`/rest/v1/${table}${query ? "?" + query : ""}`),
+    rpc: (fn, args = {}) => request(`/rest/v1/rpc/${fn}`, { method: "POST", body: args }),
+    fn: (name, body) => request(`/functions/v1/${name}`, { method: "POST", body }),
+    sign: async (paths) => {
+      if (!paths.length) return {};
+      const out = await request("/storage/v1/object/sign/proofs", { method: "POST", body: { expiresIn: 3600, paths } });
+      const map = {};
+      (out || []).forEach((r) => { if (r.signedURL) map[r.path] = BASE + "/storage/v1" + r.signedURL; });
+      return map;
+    },
+  };
+
+  // ════════════════════════════════════════════════════════ bukti bayar (bucket privat `proofs`)
+  // Link file selalu dibuat baru saat dibuka (link bertanda tangan kedaluwarsa dalam 1 jam).
+  const isPdf = (path) => /\.pdf$/i.test(path);
+  const WEB_IMAGE = ["image/jpeg", "image/png", "image/webp"];
+  const MAX_PROOF = 8 * 1024 * 1024;
+
+  async function signedUrl(path) {
+    const url = (await db.sign([path]))[path];
+    if (!url) throw new ApiError("File bukti tidak ditemukan di penyimpanan.");
+    return url;
+  }
+
+  // Foto besar diperkecil (sisi terpanjang 2000 px, JPEG) supaya cepat dibuka di HP. Format yang tidak bisa dibaca
+  // browser (mis. HEIC di Chrome) dikirim apa adanya bila memang format web; selain itu ditolak dengan pesan jelas.
+  async function shrinkImage(file) {
+    const looksImage = /^image\//.test(file.type) || /\.(heic|heif|jpe?g|png|webp|gif|bmp|avif|tiff?)$/i.test(file.name);
+    if (!looksImage) throw new ApiError("Pilih file gambar (foto atau screenshot bukti transfer).");
+    let bmp;
+    try { bmp = await createImageBitmap(file); }
+    catch {
+      if (WEB_IMAGE.includes(file.type) && file.size <= MAX_PROOF) return file;
+      throw new ApiError("Gambar ini tidak bisa dibaca browser. Ambil screenshot gambarnya (hasilnya PNG/JPG), lalu lampirkan screenshot itu.");
+    }
+    const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && WEB_IMAGE.includes(file.type) && file.size <= 3 * 1024 * 1024) { bmp.close?.(); return file; }
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(bmp.width * scale); cv.height = Math.round(bmp.height * scale);
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    g.drawImage(bmp, 0, 0, cv.width, cv.height);
+    bmp.close?.();
+    const out = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.88));
+    if (!out) throw new ApiError("Gambar tidak bisa diproses. Coba gambar lain.");
+    return out;
+  }
+
+  // Admin melampirkan bukti yang dikirim member lewat WhatsApp: unggah ke manual/<id order>/ lalu tempel ke order.
+  async function uploadProof(orderId, file) {
+    const blob = await shrinkImage(file);
+    if (blob.size > MAX_PROOF) throw new ApiError("Gambar terlalu besar (maks. 8 MB).");
+    const type = WEB_IMAGE.includes(blob.type) ? blob.type : "image/jpeg";
+    const path = `manual/${orderId}/${Date.now()}.${type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg"}`;
+    if (!session) throw new ApiError("Silakan masuk dulu.");
+    if (session.expires_at * 1000 - Date.now() < 60_000) await refresh();
+    const res = await call(`${BASE}/storage/v1/object/proofs/${path}`, {
+      method: "POST", body: blob,
+      headers: { apikey: KEY, Authorization: "Bearer " + session.access_token, "Content-Type": type, "x-upsert": "false" },
+    });
+    if (!res.ok) throw new ApiError(friendly(await res.json().catch(() => ({})), res.status));
+    return db.rpc("attach_proof", { p_order: orderId, p_path: path });
+  }
+
+  // Menghapus file bukti bayar (dipakai saat member dihapus). Gagal di sini tidak membatalkan penghapusan data.
+  async function removeProofFiles(paths) {
+    for (let i = 0; i < paths.length; i += 100) {
+      await request("/storage/v1/object/proofs", { method: "DELETE", body: { prefixes: paths.slice(i, i + 100) } });
+    }
+  }
+
+  // ════════════════════════════════════════════════════════ tampilan umum
+  function toast(msg, err) {
+    const el = document.createElement("div");
+    el.className = "toast" + (err ? " err" : "");
+    el.textContent = msg;
+    $("#toasts").appendChild(el);
+    setTimeout(() => el.remove(), err ? 6000 : 3200);
+  }
+
+  // Jendela dialog. Mengembalikan { value, data } (data = isi form) atau null bila ditutup.
+  function modal({ title, body = "", buttons = [{ label: "Tutup", value: null }], wide = false, onOpen }) {
+    return new Promise((resolve) => {
+      const back = document.createElement("div");
+      back.className = "modal-back";
+      back.innerHTML = `<form class="modal${wide ? " wide" : ""}" novalidate>
+        <div class="modal-head"><h3>${esc(title)}</h3></div>
+        <div class="modal-body">${body}</div>
+        <div class="modal-error note danger" style="margin:0 22px" hidden></div>
+        <div class="modal-foot">${buttons.map((b, i) =>
+          `<button type="${b.submit ? "submit" : "button"}" class="btn ${b.cls || ""}" data-i="${i}">${esc(b.label)}</button>`).join("")}</div>
+      </form>`;
+      const form = back.querySelector("form");
+      const done = (v) => { back.remove(); document.removeEventListener("keydown", onKey); resolve(v); };
+      const onKey = (e) => { if (e.key === "Escape") done(null); };
+      const pick = async (i) => {
+        const b = buttons[i];
+        if (b.value === null || b.value === undefined) return done(null);
+        const data = Object.fromEntries(new FormData(form).entries());
+        if (b.validate) {
+          const err = b.validate(data, form);
+          if (err) { const box = back.querySelector(".modal-error"); box.textContent = err; box.hidden = false; return; }
+        }
+        done({ value: b.value, data, form });
+      };
+      form.addEventListener("click", (e) => { const btn = e.target.closest("button[data-i]"); if (btn && btn.type === "button") pick(Number(btn.dataset.i)); });
+      form.addEventListener("submit", (e) => { e.preventDefault(); const i = buttons.findIndex((b) => b.submit); if (i >= 0) pick(i); });
+      back.addEventListener("mousedown", (e) => { if (e.target === back) done(null); });
+      document.addEventListener("keydown", onKey);
+      $("#layer").appendChild(back);
+      const first = form.querySelector("input:not([type=hidden]):not([type=radio]):not([type=checkbox]), textarea, select");
+      if (first && canHover) first.focus();
+      if (onOpen) onOpen(form);
+    });
+  }
+  const confirmBox = (title, text, ok = "Ya, lanjutkan", danger = false) =>
+    modal({ title, body: `<p>${text}</p>`, buttons: [{ label: "Batal", value: null }, { label: ok, value: true, cls: danger ? "danger solid" : "primary", submit: true }] })
+      .then((r) => !!r);
+
+  async function busy(btn, fn) {
+    const old = btn ? btn.innerHTML : "";
+    if (btn) { btn.disabled = true; btn.innerHTML = "Memproses…"; }
+    try { return await fn(); }
+    catch (e) { toast(e.message || String(e), true); return undefined; }
+    finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; } }
+  }
+
+  const ORDER_TYPE = { new: ["Langganan baru", "info"], renewal: ["Perpanjangan", "ok"], reregister: ["Daftar ulang", "warn"] };
+  const typeBadge = (t) => { const [l, c] = ORDER_TYPE[t] || [t, ""]; return `<span class="badge ${c}">${esc(l)}</span>`; };
+  const MEMBER_STATUS = {
+    aktif: ["Aktif", "ok"], segera: ["Segera habis", "warn"], habis: ["Habis", "danger"], "tanpa-batas": ["Tanpa batas", "info"],
+    "belum-mulai": ["Belum mulai", ""], "tanpa-member": ["Tanpa langganan", ""], blokir: ["Diblokir", "danger"],
+  };
+  const statusBadge = (m) => {
+    if (m.status === "tanpa-member" && m.toolkits?.length) return `<span class="badge info">Toolkit saja</span>`;
+    const [l, c] = MEMBER_STATUS[m.status] || [m.status, ""];
+    return `<span class="badge ${c}">${esc(l)}</span>`;
+  };
+  const accountBadge = (m) => {
+    if (m.account_sent_at) return `<span class="badge ok">Terkirim via ${m.account_sent_via === "email" ? "Email" : "WhatsApp"}</span>`;
+    if (!m.has_access || m.banned) return `<span class="faint">—</span>`;
+    return `<span class="badge warn">Belum dikirim</span>`;
+  };
+  const SOURCE = { new: "Langganan baru", renewal: "Perpanjangan", reregister: "Daftar ulang", legacy: "Sisa masa lama", team: "Tim", manual: "Diberikan admin" };
+  const LOGIN_RESULT = {
+    ok: ["Berhasil masuk", "ok"], other_device: ["Ditolak: dipakai di PC lain", "warn"], expired: ["Ditolak: langganan habis", "danger"],
+    no_access: ["Ditolak: belum punya akses", "danger"], no_license: ["Ditolak: belum punya akses", "danger"], banned: ["Ditolak: diblokir", "danger"],
+    revoked: ["Ditolak: akses dicabut", "danger"], version_disabled: ["Ditolak: versi launcher lama", "warn"],
+    bad_proof: ["Ditolak: launcher tidak resmi", "danger"], plain_refused: ["Ditolak: launcher tidak resmi", "danger"],
+  };
+  const empty = (title, text = "") => `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;
+
+  // ════════════════════════════════════════════════════════ data bersama
+  const S = { me: null, admins: {}, products: [], settings: {}, dash: null, members: null, membersAt: 0 };
+  const productName = (code) => S.products.find((p) => p.code === code)?.name || code;
+  const setting = (k) => S.settings[k];
+
+  async function loadBase() {
+    const [admins, products, settings] = await Promise.all([
+      db.get("admins", "select=user_id,name,role"),
+      db.get("products", "select=*&order=sort"),
+      db.get("settings", "select=key,value"),
+    ]);
+    S.admins = Object.fromEntries(admins.map((a) => [a.user_id, a]));
+    S.products = products;
+    S.settings = Object.fromEntries(settings.map((s) => [s.key, s.value]));
+    S.me = S.admins[session.user.id] || { name: session.user.email };
+  }
+
+  async function loadDash() {
+    S.dash = await db.rpc("dashboard");
+    $$("[data-count]").forEach((el) => {
+      const n = Number(S.dash[el.dataset.count] || 0);
+      el.textContent = n; el.classList.toggle("zero", n === 0);
+    });
+    return S.dash;
+  }
+
+  async function loadMembers(force) {
+    if (!force && S.members && Date.now() - S.membersAt < 60_000) return S.members;
+    S.members = await db.get("member_list", "select=*&order=name.asc.nullslast");
+    S.membersAt = Date.now();
+    return S.members;
+  }
+  const changed = () => { S.membersAt = 0; loadDash().catch(() => {}); };
+
+  // ════════════════════════════════════════════════════════ pesan WhatsApp
+  function waAccountText(a) {
+    const lines = [`Halo ${a.name || ""}, akun Dzerofour Patch kamu sudah aktif.`, "", `Email: ${a.email}`, `Password: ${a.password}`];
+    if (a.lastDay) lines.push(`Berlaku sampai: ${fmtDay(a.lastDay, true)}`);
+    else if (a.team) lines.push("Berlaku: tanpa batas");
+    if (a.toolkits?.length) lines.push(`Toolkit: ${a.toolkits.join(", ")}`);
+    lines.push("");
+    if (a.downloadUrl) lines.push(`Unduh: ${a.downloadUrl}`);
+    lines.push("Login di Dzerofour Launcher dengan email dan password di atas. Satu akun hanya bisa aktif di satu PC pada satu waktu. Jangan bagikan password ini ke siapa pun.");
+    lines.push("", "Terima kasih sudah bergabung!");
+    return lines.join("\n");
+  }
+  function waReminderText(r) {
+    const nama = r.name || "", produk = r.product_name || "Dzerofour Patch", tgl = fmtDay(r.last_day, true);
+    const member = r.product_code === MEMBER_PRODUCT, form = setting("form_url") || "";
+    let t;
+    if (r.days_left > 0) t = `Halo ${nama}, langganan ${produk} kamu berakhir pada ${tgl} (sisa ${r.days_left} hari).`;
+    else if (r.days_left === 0) t = `Halo ${nama}, hari ini hari terakhir langganan ${produk} kamu (${tgl}).`;
+    else t = `Halo ${nama}, langganan ${produk} kamu sudah berakhir pada ${tgl}.`;
+    if (member) {
+      t += r.days_left >= 0
+        ? " Perpanjang sekarang dengan setengah harga. Perpanjangan sebelum habis langsung disambung, jadi sisa hari kamu tidak hilang."
+        : ` Perpanjangan setengah harga masih berlaku sampai ${fmtDay(addDays(r.last_day, 30), true)}.`;
+      if (form) t += `\n\nOrder perpanjangan: ${form}`;
+    } else t += " Balas pesan ini bila ingin memperpanjang.";
+    return t + "\n\nTerima kasih!";
+  }
+
+  // Kirim data login. Selalu membuat password baru.
+  async function sendAccount(customerId, via, btn) {
+    // Tab WhatsApp dibuka langsung saat tombol diklik (kalau menunggu server dulu, browser bisa memblokirnya).
+    const tab = via === "whatsapp" ? window.open("about:blank", "_blank") : null;
+    const res = await busy(btn, () => db.fn("admin-account", { customerId, via }));
+    if (!res) { if (tab) tab.close(); return false; }
+    if (via === "email") toast(`Data login terkirim ke ${res.email}.`);
+    else {
+      const url = `https://wa.me/${waNumber(res.whatsapp)}?text=${encodeURIComponent(waAccountText(res.account))}`;
+      if (tab) { tab.opener = null; tab.location.href = url; } else window.open(url, "_blank", "noopener");
+      toast("WhatsApp dibuka. Tekan kirim di WhatsApp.");
+    }
+    changed();
+    return true;
+  }
+
+  async function askSendAccount(customerId, intro) {
+    const m = (await loadMembers(true)).find((x) => x.id === customerId);
+    if (!m) return;
+    const r = await modal({
+      title: "Kirim data login ke member?",
+      body: `${intro ? `<div class="note ok mb">${intro}</div>` : ""}
+        <p><b>${esc(m.name || m.email)}</b><br><span class="muted">${esc(m.email)}${m.whatsapp ? " · " + esc(m.whatsapp) : ""}</span></p>
+        <p class="muted">Sistem membuat password baru lalu mengirimkannya. Lewat WhatsApp, pesan sudah terisi otomatis, kamu tinggal menekan kirim di WhatsApp.</p>`,
+      buttons: [
+        { label: "Nanti saja", value: null },
+        ...(m.whatsapp ? [{ label: "Kirim lewat WhatsApp", value: "whatsapp", cls: "wa" }] : []),
+        { label: "Kirim lewat Email", value: "email", cls: "primary" },
+      ],
+    });
+    if (r) await sendAccount(customerId, r.value);
+  }
+
+  // ════════════════════════════════════════════════════════ halaman
+  const pages = {};
+  let current = { name: "", arg: "" };
+  const page = () => $("#page");
+  const head = (title, sub = "", actions = "") =>
+    `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="actions">${actions}</div></div>`;
+
+  function go(name, arg = "") { location.hash = arg ? `${name}/${arg}` : name; }
+
+  async function route() {
+    const [name, arg = ""] = (location.hash.replace(/^#/, "") || "beranda").split("/");
+    const fn = pages[name] || pages.beranda;
+    current = { name: pages[name] ? name : "beranda", arg: decodeURIComponent(arg) };
+    $$(".nav, .tabbar [data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === current.name));
+    $(".tabbar [data-more]").classList.toggle("active", !TABBAR.includes(current.name));
+    page().innerHTML = `<div class="loading">Memuat…</div>`;
+    removeDrawer();
+    closeSheet();
+    try { await fn(current.arg || undefined); applyTheme(); }
+    catch (e) { page().innerHTML = `<div class="note danger">${esc(e.message || e)}</div>`; }
+    page().scrollTop = 0; window.scrollTo(0, 0);
+  }
+  const rerender = () => route();
+
+  // ── Menu bawah (HP) & tema ──────────────────────────────
+  const TABBAR = ["beranda", "order", "member", "pengingat"];
+  const MORE = [["pemasukan", "Pemasukan", "chart"], ["produk", "Produk & Harga", "box"], ["tim", "Tim", "star"],
+    ["aktivitas", "Aktivitas", "list"], ["pengaturan", "Pengaturan", "sliders"], ["bantuan", "Bantuan", "help"]];
+
+  const THEME_KEY = "d04admin.theme";
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  const themePref = () => { try { return localStorage.getItem(THEME_KEY) || "auto"; } catch { return "auto"; } };
+  function applyTheme() {
+    const p = themePref();
+    const dark = p === "dark" || (p === "auto" && darkQuery.matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    $('meta[name="theme-color"]').content = dark ? "#0a0f13" : "#10171f";
+    // Ikon tombol menunjukkan tema yang akan dipilih bila diklik.
+    $$("[data-theme-toggle] use").forEach((u) => u.setAttribute("href", dark ? "#i-sun" : "#i-moon"));
+    $$("[data-theme-toggle]").forEach((b) => b.title = dark ? "Pakai tema terang" : "Pakai tema gelap");
+    $$("[data-theme-set]").forEach((b) => b.classList.toggle("on", b.dataset.themeSet === p));
+  }
+  function setTheme(p) {
+    try { p === "auto" ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, p); } catch { /* mode privat */ }
+    applyTheme();
+  }
+  const themeSwitch = () => `<div class="seg" role="group" aria-label="Tema">
+      <button type="button" data-theme-set="auto">${ic("auto")}Otomatis</button>
+      <button type="button" data-theme-set="light">${ic("sun")}Terang</button>
+      <button type="button" data-theme-set="dark">${ic("moon")}Gelap</button></div>`;
+  darkQuery.addEventListener?.("change", applyTheme);
+  window.addEventListener("storage", (e) => { if (e.key === THEME_KEY) applyTheme(); }); // tab lain mengganti tema
+  applyTheme();
+
+  function closeSheet() { $$(".modal-back.sheet").forEach((el) => el.remove()); }
+  function openMore() {
+    closeSheet();
+    const back = document.createElement("div");
+    back.className = "modal-back sheet";
+    back.innerHTML = `<div class="modal"><div class="modal-head"><h3>Menu lainnya</h3></div><div class="modal-body">
+      <div class="sheet-list">${MORE.map(([k, l, i]) => `<button type="button" data-go="${k}" class="${current.name === k ? "active" : ""}">${ic(i)}${esc(l)}<svg class="ic chev"><use href="#i-chevron"/></svg></button>`).join("")}</div>
+      <div class="sheet-me"><div class="me-text"><b>${esc(S.me?.name || "")}</b><span class="muted">${esc(session?.user?.email || "")}</span></div>
+        <button class="btn sm" type="button" data-logout>${ic("logout")}Keluar</button></div>
+      <div style="padding:12px 0 6px"><div class="muted" style="font-size:13px;margin-bottom:6px">Tema tampilan</div>${themeSwitch()}</div>
+    </div></div>`;
+    back.addEventListener("click", (e) => { if (e.target === back || e.target.closest("[data-go]")) closeSheet(); });
+    $("#layer").appendChild(back);
+    applyTheme();
+  }
+
+  // Di HP tabel tampil sebagai kartu; setiap sel diberi label dari judul kolomnya.
+  function labelTables(root) {
+    root.querySelectorAll("table.list:not([data-labeled])").forEach((t) => {
+      t.dataset.labeled = "1";
+      const heads = Array.from(t.querySelectorAll("thead th")).map((th) => th.textContent.trim());
+      if (!heads.length) { t.classList.add("nohead"); return; }
+      t.querySelectorAll("tbody tr").forEach((tr) => Array.from(tr.children).forEach((td, i) => td.setAttribute("data-label", heads[i] || "")));
+    });
+  }
+  let labelPending = false;
+  new MutationObserver(() => {
+    if (labelPending) return;
+    labelPending = true;
+    requestAnimationFrame(() => { labelPending = false; labelTables(document.body); });
+  }).observe(document.body, { childList: true, subtree: true });
+
+  // ── Beranda ─────────────────────────────────────────────
+  pages.beranda = async () => {
+    const d = await loadDash();
+    const inc = (o) => ["IDR", "USD"].filter((c) => o?.[c]).map((c) => money(c, o[c])).join("<br>") || "Rp 0";
+    const todo = [];
+    if (d.orders_pending) todo.push([`Periksa <b>${d.orders_pending}</b> order baru`, "order", "Buka Order"]);
+    if (d.orders_no_proof) todo.push([`Tagih bukti bayar dari <b>${d.orders_no_proof}</b> order`, "order/tanpa-bukti", "Tagih"]);
+    if (d.accounts_unsent) todo.push([`Kirim data login ke <b>${d.accounts_unsent}</b> member`, "member/belum-kirim", "Buka Member"]);
+    if (d.reminders_wa) todo.push([`Kirim <b>${d.reminders_wa}</b> pengingat lewat WhatsApp`, "pengingat", "Buka Pengingat"]);
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric" }).format(new Date()));
+    const greet = hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam";
+    const form = setting("form_url");
+    page().innerHTML = head(`${greet}, ${S.me.name}`, fmtDay(todayWib(), true)) + `
+      <div class="grid stats home">
+        <div class="card stat link${d.orders_pending ? " alert" : ""}" data-go="order"><div class="label">Order menunggu</div><div class="value">${d.orders_pending}</div><div class="hint">perlu diperiksa</div></div>
+        <div class="card stat link${d.accounts_unsent ? " alert" : ""}" data-go="member/belum-kirim"><div class="label">Akun belum dikirim</div><div class="value">${d.accounts_unsent}</div><div class="hint">data login belum dikirim</div></div>
+        <div class="card stat link" data-go="member/aktif"><div class="label">Member aktif</div><div class="value">${d.members_active}</div><div class="hint">tidak termasuk tim (${d.team})</div></div>
+        <div class="card stat link" data-go="member/segera"><div class="label">Segera habis</div><div class="value">${d.members_expiring}</div><div class="hint">dalam 30 hari</div></div>
+        <div class="card stat link" data-go="member/habis"><div class="label">Baru habis</div><div class="value">${d.members_expired}</div><div class="hint">30 hari terakhir</div></div>
+        <div class="card stat link" data-go="pemasukan"><div class="label">Pemasukan bulan ini</div><div class="value small">${inc(d.income_month)}</div><div class="hint">bulan lalu: ${inc(d.income_prev).replace("<br>", " · ")}</div></div>
+      </div>
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))">
+        <div class="card pad"><h2>Yang perlu dikerjakan</h2>
+          ${todo.length ? todo.map(([t, to, b]) => `<div class="todo"><span>${t}</span><span class="spacer"></span><button class="btn sm" data-go="${to}">${b}</button></div>`).join("")
+            : `<p class="muted" style="margin:0">Semua pekerjaan sudah beres. Tidak ada yang menunggu.</p>`}
+        </div>
+        <div class="card pad"><h2>Link order untuk pembeli</h2>
+          ${form ? `<p class="muted" style="margin:0 0 10px">Kirim link ini ke pembeli lewat WhatsApp.</p>
+            <div class="flex"><input type="text" readonly value="${esc(form)}" style="flex:1"><button class="btn" data-copy="${esc(form)}">Salin</button></div>`
+            : `<p class="muted" style="margin:0">Link Form belum tersedia. Pemilik perlu menjalankan setup Apps Script.</p>`}
+          ${d.legacy_total ? `<h2 class="mt">Daftar ulang member lama</h2>
+            <div class="flex"><b>${d.legacy_done}</b><span class="muted">dari ${d.legacy_total} orang sudah daftar ulang</span></div>
+            <div class="progress"><div style="width:${Math.round(d.legacy_done / d.legacy_total * 100)}%"></div></div>` : ""}
+        </div>
+      </div>`;
+  };
+
+  // ── Order ───────────────────────────────────────────────
+  // Ubin bukti bayar. Gambar tampil sebagai pratinjau; klik membuka jendela dengan link baru.
+  const proofTiles = (paths, urls, small) => (paths || []).map((p) => {
+    const u = urls[p], cls = `proof${small ? " sm" : ""}`;
+    if (isPdf(p)) return `<button type="button" class="${cls}" data-proof-path="${esc(p)}" title="Buka PDF">PDF</button>`;
+    return `<button type="button" class="${cls}" data-proof-path="${esc(p)}" title="Lihat bukti"${u ? ` style="background-image:url('${esc(u)}')"` : ""}>${u ? "" : "Bukti"}</button>`;
+  }).join("");
+
+  // Order berbayar yang belum punya bukti bayar (sama dengan order_needs_proof_ di database).
+  const needsProof = (o) => ["pending", "approved"].includes(o.status) && !(o.proof_paths || []).length
+    && Number(o.list_price) > 0 && Number(o.agreed_price ?? o.list_price) > 0;
+  const orderPrice = (o) => o.status === "approved" ? o.agreed_price : o.list_price;
+
+  function waProofText(o) {
+    return [`Halo ${o.name || ""}, terima kasih sudah order ${o.product_name} (no. order ${o.code || "#" + o.id}).`, "",
+      `Bukti pembayaran ${money(o.currency, orderPrice(o))} untuk order ini belum kami terima. Form order sebelumnya sempat bermasalah sehingga gambar tidak bisa diunggah, mohon maaf ya.`, "",
+      "Mohon balas chat ini dengan foto atau screenshot bukti transfer. Terima kasih!"].join("\n");
+  }
+
+  // Tombol Tagih & Lampirkan untuk order tanpa bukti bayar.
+  const proofAsk = (o, compact) => `<div class="proof-actions">
+      ${o.whatsapp ? `<button type="button" class="btn wa sm" data-ask-proof="${o.id}">${o.proof_requested_at ? "Tagih lagi" : "Tagih bukti bayar"}</button>` : ""}
+      <button type="button" class="btn sm" data-attach-proof="${o.id}">Lampirkan bukti</button>
+      ${!compact && o.proof_requested_at ? `<span class="faint">Ditagih ${ago(o.proof_requested_at)}</span>` : ""}</div>`;
+
+  const ORDER_STATUS = { pending: ["Menunggu", "warn"], approved: ["Disetujui", "ok"], rejected: ["Ditolak", "danger"] };
+  const orderStatusBadge = (s) => { const [l, c] = ORDER_STATUS[s] || [s, ""]; return `<span class="badge ${c}">${l}</span>`; };
+
+  pages.order = async (tab = "menunggu") => {
+    const form = setting("form_url");
+    const tabs = [["menunggu", "Menunggu", S.dash?.orders_pending], ["tanpa-bukti", "Tanpa bukti", S.dash?.orders_no_proof], ["disetujui", "Disetujui"], ["ditolak", "Ditolak"]];
+    const top = head("Order", "Order dari Google Form. Periksa bukti bayar, lalu setujui atau tolak.",
+      form ? `<button class="btn" data-copy="${esc(form)}">Salin link form order</button>` : "") +
+      `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>`;
+
+    if (tab === "menunggu") {
+      const orders = await db.get("order_list", "status=eq.pending&order=submitted_at.asc");
+      const urls = await db.sign(orders.flatMap((o) => o.proof_paths || [])).catch(() => ({}));
+      page().innerHTML = top + (orders.length ? `<div class="orders">${orders.map((o) => orderCard(o, urls)).join("")}</div>`
+        : `<div class="card">${empty("Tidak ada order yang menunggu", "Order baru dari Google Form akan muncul di sini.")}</div>`);
+      return;
+    }
+
+    if (tab === "tanpa-bukti") {
+      const rows = (await db.get("order_list", "status=in.(pending,approved)&proof_paths=eq.{}&list_price=gt.0&order=submitted_at.asc")).filter(needsProof);
+      page().innerHTML = top + `<div class="note mb">Order berbayar yang belum ada bukti bayarnya. Klik <b>Tagih bukti bayar</b> untuk membuka WhatsApp dengan pesan yang sudah terisi.
+          Setelah member membalas dengan foto atau screenshot, simpan gambarnya lalu klik <b>Lampirkan bukti</b>.</div>
+        <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr>
+          <th>Order</th><th>Pembeli</th><th>Produk</th><th class="num">Harga</th><th>Bukti bayar</th></tr></thead><tbody>
+          ${rows.map((o) => `<tr class="${o.customer_id ? "click" : ""}" ${o.customer_id ? `data-member="${o.customer_id}"` : ""}>
+            <td class="nowrap">${fmtDate(o.submitted_at)}<div class="cell-sub mono">${esc(o.code || "")}</div><div>${orderStatusBadge(o.status)}</div></td>
+            <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div><div class="cell-sub">${esc(o.whatsapp || "Tanpa nomor WA")}</div></td>
+            <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+            <td class="num nowrap">${money(o.currency, orderPrice(o))}</td>
+            <td>${o.proof_requested_at ? `<div class="cell-sub">Ditagih ${ago(o.proof_requested_at)}</div>` : `<div class="cell-sub">Belum ditagih</div>`}${proofAsk(o, true)}</td></tr>`).join("")}
+          </tbody></table>` : empty("Semua order sudah ada bukti bayarnya", "Tidak ada yang perlu ditagih.")}</div>`;
+      return;
+    }
+
+    const status = tab === "ditolak" ? "rejected" : "approved";
+    const orders = await db.get("order_list", `status=eq.${status}&order=decided_at.desc&limit=200`);
+    const urls = await db.sign(orders.flatMap((o) => (o.proof_paths || []).filter((p) => !isPdf(p)))).catch(() => ({}));
+    page().innerHTML = top + `<div class="card table-wrap">${orders.length ? `<table class="list"><thead><tr>
+        <th>Diputuskan</th><th>Pembeli</th><th>Produk</th><th class="num">Harga</th><th>Bukti bayar</th><th>${status === "rejected" ? "Alasan" : "Oleh"}</th><th></th></tr></thead><tbody>
+        ${orders.map((o) => `<tr class="${o.customer_id ? "click" : ""}" ${o.customer_id ? `data-member="${o.customer_id}"` : ""}>
+          <td class="nowrap">${fmtDateTime(o.decided_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
+          <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div></td>
+          <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+          <td class="num nowrap">${status === "approved" ? money(o.currency, o.agreed_price) : `<span class="faint">${money(o.currency, o.list_price)}</span>`}</td>
+          <td>${(o.proof_paths || []).length ? `<div class="proofs inline">${proofTiles(o.proof_paths, urls, true)}</div>`
+            : needsProof(o) ? `<span class="badge warn">Belum ada</span>${proofAsk(o, true)}` : `<span class="faint">—</span>`}</td>
+          <td>${status === "rejected" ? esc(o.reject_reason || "") : esc(o.decided_by_name || "—")}</td>
+          <td class="right">${status === "rejected" ? `<button class="btn sm" data-reopen="${o.id}">Buka lagi</button>` : ""}</td></tr>`).join("")}
+        </tbody></table>` : empty(status === "rejected" ? "Belum ada order yang ditolak" : "Belum ada order yang disetujui")}</div>
+        <p class="faint">Menampilkan 200 order terakhir.</p>`;
+  };
+
+  // Jendela bukti bayar. Gambar ditampilkan langsung; PDF (order lama) ditampilkan di dalam panel bila browser
+  // mendukung, selain itu (mis. Chrome di HP) bisa diunduh lalu dibuka di HP.
+  async function viewProof(path) {
+    let url;
+    try { url = await signedUrl(path); } catch (e) { return toast(e.message, true); }
+    if (!isPdf(path)) {
+      return modal({ title: "Bukti pembayaran", wide: true, body: `<img class="full" src="${esc(url)}" alt="Bukti pembayaran">
+        <p class="mt"><a href="${esc(url)}" target="_blank" rel="noopener">Buka gambar di tab baru</a></p>` });
+    }
+    const inline = navigator.pdfViewerEnabled === true;
+    const name = path.split("/").pop();
+    const r = await modal({
+      title: "Bukti pembayaran (PDF)", wide: true,
+      body: inline ? `<iframe class="pdf" src="${esc(url)}#view=FitH" title="Bukti pembayaran"></iframe>`
+        : `<div class="note">Browser ini tidak bisa menampilkan PDF di dalam panel. Klik <b>Unduh PDF</b>, lalu buka filenya dari notifikasi unduhan.</div>`,
+      buttons: [{ label: "Tutup", value: null }, { label: "Unduh PDF", value: "dl", cls: "primary" }],
+    });
+    if (r?.value !== "dl") return;
+    try {
+      const res = await call(await signedUrl(path));
+      if (!res.ok) throw new ApiError("File tidak bisa diunduh.");
+      const blobUrl = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a"); a.href = blobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (e) { toast(e.message || String(e), true); }
+  }
+
+  async function askProof(id, btn) {
+    const o = (await db.get("order_list", `id=eq.${id}`))[0];
+    if (!o) return toast("Order tidak ditemukan.", true);
+    if (!openWa(o.whatsapp, waProofText(o))) return;
+    const ok = await busy(btn, () => db.rpc("mark_proof_requested", { p_order: id, p_via: "whatsapp" }).then(() => true));
+    if (ok) { toast("WhatsApp dibuka. Tekan kirim di WhatsApp."); changed(); if (current.name === "order") rerender(); }
+  }
+
+  function attachProof(id, btn) {
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = "image/*";
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const ok = await busy(btn, () => uploadProof(id, file).then(() => true));
+      if (ok) { toast("Bukti bayar dilampirkan."); changed(); if (current.name === "order") rerender(); else { const dr = $(".drawer"); if (dr) drawMember(dr, dr.dataset.id); } }
+    };
+    input.click();
+  }
+
+  function orderCard(o, urls) {
+    const blocked = String(o.note || "").startsWith("PELANGGAN DIBLOKIR");
+    const free = Number(o.list_price) === 0;
+    const proofs = proofTiles(o.proof_paths, urls);
+    return `<div class="card order" data-order="${o.id}">
+      <div class="body">
+        <div class="top"><span class="badge mono">${esc(o.code || "#" + o.id)}</span>${typeBadge(o.order_type)}<span class="faint">${ago(o.submitted_at)}</span></div>
+        <div class="who">${esc(o.name || o.email)}</div>
+        <dl>
+          <dt>Email</dt><dd>${esc(o.email)}</dd>
+          <dt>WhatsApp</dt><dd>${o.whatsapp ? `${esc(o.whatsapp)} <button class="btn ghost sm" data-wa="${esc(o.whatsapp)}">Chat</button>` : "—"}</dd>
+          ${o.social ? `<dt>Media sosial</dt><dd>${esc(o.social)}</dd>` : ""}
+          <dt>Produk</dt><dd><b>${esc(o.product_name)}</b></dd>
+          ${o.legacy_email && o.legacy_email !== o.email ? `<dt>Email lama</dt><dd>${esc(o.legacy_email)}</dd>` : ""}
+          ${o.note ? `<dt>Catatan</dt><dd>${blocked ? `<span class="badge danger">Diblokir</span> ` : ""}${esc(o.note)}</dd>` : ""}
+        </dl>
+        ${proofs ? `<div class="proofs">${proofs}</div>` : free ? ""
+          : `<div class="note warn mt">Belum ada bukti bayar.${o.proof_requested_at ? ` Sudah ditagih ${ago(o.proof_requested_at)}.` : " Tagih lewat WhatsApp, lalu lampirkan gambar yang dikirim member."}</div>${proofAsk(o, true)}`}
+      </div>
+      <div class="decide">
+        <div class="price-line"><span class="muted">Harga daftar</span><span class="v">${money(o.currency, o.list_price)}</span></div>
+        ${free ? `<div class="note ok mb">Gratis: member lama yang memenuhi syarat daftar ulang.</div>` : ""}
+        <label class="field"><span>Harga yang dibayar</span>
+          <div class="money-input"><span>${o.currency === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="price" value="${esc(Number(o.list_price))}"></div>
+          <div class="help">Ubah bila pembeli membayar harga lain sesuai kesepakatan.</div></label>
+        ${blocked ? `<div class="note danger">Pelanggan ini diblokir. Buka blokir dulu di halaman Member bila memang ingin menyetujui.</div>`
+          : `<button class="btn primary" data-approve="${o.id}">Setujui</button>`}
+        <button class="btn danger" data-reject="${o.id}">Tolak</button>
+      </div>
+    </div>`;
+  }
+
+  async function approveOrder(id, btn) {
+    const card = btn.closest("[data-order]");
+    const o = (await db.get("order_list", `id=eq.${id}`))[0];
+    if (!o) return toast("Order tidak ditemukan.", true);
+    const price = parseMoney(o.currency, card.querySelector("[name=price]").value);
+    if (price === null || price < 0) return toast("Isi harga yang dibayar dengan angka.", true);
+    const noProof = price > 0 && !(o.proof_paths || []).length;
+    const ok = await confirmBox("Setujui order?",
+      `<b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>` +
+      (noProof ? `</p><div class="note warn">Order ini <b>belum ada bukti bayar</b>. Setujui hanya bila uangnya sudah kamu cek masuk ke rekening/PayPal.</div><p>` : ""), "Setujui");
+    if (!ok) return;
+    const res = await busy(btn, () => db.rpc("approve_order", { p_order: id, p_price: price }));
+    if (!res) return;
+    changed();
+    card.remove();
+    const until = res.ends_at ? `Berlaku sampai <b>${fmtDate(new Date(new Date(res.ends_at).getTime() - 1000).toISOString())}</b>.` : "Berlaku tanpa batas.";
+    const m = (await loadMembers(true)).find((x) => x.id === res.customer_id);
+    if (m && !m.account_sent_at) await askSendAccount(res.customer_id, `Order disetujui. ${until}`);
+    else {
+      const r = await modal({
+        title: "Order disetujui", body: `<div class="note ok">${until}</div><p class="mt muted">Member ini sudah pernah menerima data login, jadi tidak perlu dikirim lagi.</p>`,
+        buttons: [{ label: "Tutup", value: null }, ...(m?.whatsapp ? [{ label: "Kabari lewat WhatsApp", value: "wa", cls: "wa" }] : [])],
+      });
+      if (r?.value === "wa") openWa(m.whatsapp, `Halo ${m.name || ""}, pembayaran kamu sudah kami terima. ${o.product_name} kamu berlaku sampai ${fmtDay(m.last_day, true)}. Terima kasih!`);
+    }
+    if (current.name === "order") rerender();
+  }
+
+  async function rejectOrder(id, btn) {
+    const reasons = ["Bukti pembayaran tidak valid", "Pembayaran belum diterima", "Order ganda", "Pembeli membatalkan"];
+    const r = await modal({
+      title: "Tolak order?",
+      body: `<p class="muted">Pilih alasan. Pembeli tidak menerima email otomatis; kabari lewat WhatsApp bila perlu.</p>
+        ${reasons.map((x, i) => `<label class="choice"><input type="radio" name="reason" value="${esc(x)}"${i === 0 ? " checked" : ""}><span>${esc(x)}</span></label>`).join("")}
+        <label class="choice"><input type="radio" name="reason" value="__lain"><span>Lainnya</span></label>
+        <label class="field"><span>Alasan lainnya</span><input type="text" name="other" placeholder="Tulis alasannya"></label>`,
+      buttons: [{ label: "Batal", value: null }, {
+        label: "Tolak order", value: true, cls: "danger solid", submit: true,
+        validate: (d) => (d.reason === "__lain" && !String(d.other || "").trim() ? "Tulis alasan lainnya." : ""),
+      }],
+    });
+    if (!r) return;
+    const reason = r.data.reason === "__lain" ? r.data.other.trim() : r.data.reason;
+    const ok = await busy(btn, () => db.rpc("reject_order", { p_order: id, p_reason: reason }).then(() => true));
+    if (ok) { toast("Order ditolak."); changed(); rerender(); }
+  }
+
+  // ── Member ──────────────────────────────────────────────
+  const MEMBER_FILTERS = [
+    ["semua", "Semua", () => true],
+    ["aktif", "Aktif", (m) => m.status === "aktif" || m.status === "segera"],
+    ["segera", "Segera habis", (m) => m.status === "segera"],
+    ["habis", "Habis", (m) => m.status === "habis"],
+    ["belum-kirim", "Belum kirim akun", (m) => m.has_access && !m.banned && !m.account_sent_at],
+    ["toolkit", "Toolkit", (m) => m.toolkits?.length > 0],
+    ["tim", "Tim", (m) => m.is_team],
+    ["blokir", "Diblokir", (m) => m.banned],
+  ];
+  let memberQuery = "";
+
+  pages.member = async (filter = "semua") => {
+    const list = await loadMembers(true);
+    const f = MEMBER_FILTERS.find((x) => x[0] === filter) || MEMBER_FILTERS[0];
+    page().innerHTML = head("Member", "Semua pembeli Exclusive Member, toolkit, dan tim. Klik nama untuk melihat detail.") + `
+      <div class="toolbar"><div class="search">${ic("search")}<input type="text" id="member-search" inputmode="search" enterkeyhint="search" placeholder="Cari nama, email, atau nomor WA" value="${esc(memberQuery)}"></div></div>
+      <div class="tabs">${MEMBER_FILTERS.map(([k, l, fn]) => `<button class="tab${k === f[0] ? " active" : ""}" data-go="member/${k}">${l}<span class="n">${list.filter(fn).length}</span></button>`).join("")}</div>
+      <div class="card table-wrap" id="member-table"></div>`;
+    const draw = () => {
+      const q = memberQuery.trim().toLowerCase(), digits = q.replace(/\D/g, "");
+      const rows = list.filter(f[2]).filter((m) => !q || (m.name || "").toLowerCase().includes(q) || m.email.includes(q)
+        || (digits.length >= 4 && waNumber(m.whatsapp).includes(waNumber(digits) || digits)));
+      const shown = rows.slice(0, 300);
+      $("#member-table").innerHTML = rows.length ? `<table class="list"><thead><tr><th>Nama</th><th>Status</th><th>Berlaku sampai</th><th>Akun login</th><th>Login terakhir</th></tr></thead><tbody>
+        ${shown.map((m) => `<tr class="click" data-member="${m.id}">
+          <td><div class="cell-main">${esc(m.name || "—")}${m.is_team ? ` <span class="badge info">Tim</span>` : ""}</div><div class="cell-sub">${esc(m.email)}</div></td>
+          <td>${statusBadge(m)}${m.toolkits?.length && m.status !== "tanpa-member" ? `<div class="cell-sub">+ ${m.toolkits.length} toolkit</div>` : ""}</td>
+          <td class="nowrap">${m.last_day ? fmtDay(m.last_day) : m.status === "tanpa-batas" ? "Tanpa batas" : "—"}<div class="cell-sub">${daysText(m.days_left)}</div></td>
+          <td>${accountBadge(m)}</td>
+          <td class="nowrap cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td></tr>`).join("")}
+        </tbody></table>${rows.length > shown.length ? `<p class="faint" style="padding:10px 14px">Menampilkan 300 dari ${rows.length}. Pakai kolom cari untuk mempersempit.</p>` : ""}`
+        : empty(q ? "Tidak ada yang cocok" : "Belum ada data", q ? "Coba kata kunci lain." : "");
+    };
+    draw();
+    $("#member-search").addEventListener("input", debounce((e) => { memberQuery = e.target.value; draw(); }, 120));
+    if (canHover) $("#member-search").focus();
+  };
+
+  // ── Detail member (panel samping) ───────────────────────
+  // Detail member dicatat di riwayat browser, supaya tombol Kembali di HP menutup detail, bukan keluar dari panel.
+  function removeDrawer() { $("#layer").querySelectorAll(".drawer, .drawer-back").forEach((el) => el.remove()); }
+  function closeDrawer() {
+    if (!$(".drawer")) return;
+    if (history.state?.d04drawer) history.back(); else removeDrawer();
+  }
+  window.addEventListener("popstate", () => { if (!history.state?.d04drawer) { removeDrawer(); closeSheet(); } });
+
+  async function openMember(id) {
+    removeDrawer();
+    const back = document.createElement("div"); back.className = "drawer-back";
+    const dr = document.createElement("aside"); dr.className = "drawer"; dr.dataset.id = id;
+    dr.innerHTML = `<div class="loading">Memuat…</div>`;
+    back.addEventListener("click", closeDrawer);
+    $("#layer").append(back, dr);
+    if (!history.state?.d04drawer) history.pushState({ d04drawer: 1 }, "");
+    try { await drawMember(dr, id); } catch (e) { dr.innerHTML = `<div class="drawer-body"><div class="note danger">${esc(e.message)}</div></div>`; }
+  }
+
+  async function drawMember(dr, id) {
+    const d = await db.rpc("customer_detail", { p_customer: id });
+    const m = d.customer;
+    const periods = d.periods || [];
+    const now = Date.now();
+    const periodState = (p) => p.revoked_at ? ["Dicabut", "danger"] : new Date(p.starts_at).getTime() > now ? ["Belum mulai", ""]
+      : !p.ends_at || new Date(p.ends_at).getTime() > now ? ["Berjalan", "ok"] : ["Selesai", ""];
+    let main;
+    if (m.status === "tanpa-batas") main = `<div class="big-date">Tanpa batas</div><div class="muted">Akses Dzerofour Patch tidak berakhir${m.is_team ? " (anggota tim)" : ""}.</div>`;
+    else if (m.last_day) main = `<div class="muted">${m.days_left < 0 ? "Berakhir pada" : "Berlaku sampai"}</div><div class="big-date">${fmtDay(m.last_day, true)}</div><div>${statusBadge(m)} <span class="muted">${daysText(m.days_left)}</span></div>`;
+    else main = `<div class="muted">Belum berlangganan Exclusive Member.</div>`;
+    const many = d.devices_30d > 3;
+
+    dr.innerHTML = `
+      <div class="drawer-head"><button class="icon-btn back" data-close title="Kembali">${ic("back")}</button>
+        <div class="grow"><h2>${esc(m.name || m.email)}</h2><div class="muted">${esc(m.email)}</div><div class="flex" style="margin-top:6px">${statusBadge(m)}${m.is_team ? `<span class="badge info">Tim</span>` : ""}</div></div>
+        <button class="icon-btn close" data-close title="Tutup">${ic("close")}</button></div>
+      <div class="drawer-body">
+        ${m.banned ? `<div class="note danger"><b>Diblokir.</b> ${esc(m.ban_reason || "")}<br>Member ini tidak bisa masuk ke Dzerofour Launcher.</div>` : ""}
+
+        <div class="card pad"><h3>Langganan</h3>${main}
+          ${m.toolkits?.length ? `<div class="mt"><span class="muted">Toolkit:</span> ${m.toolkits.map((t) => `<span class="badge info">${esc(t)}</span>`).join(" ")}</div>` : ""}
+          <div class="mt"><button class="btn sm" data-grant="${m.id}">Tambah masa aktif</button></div>
+          ${periods.length ? `<div class="table-wrap mt"><table class="list"><thead><tr><th>Produk</th><th>Periode</th><th>Asal</th><th></th></tr></thead><tbody>
+            ${periods.map((p) => { const [l, c] = periodState(p); return `<tr>
+              <td>${esc(p.product_name)}<div><span class="badge ${c}">${l}</span></div></td>
+              <td class="nowrap">${fmtDate(p.starts_at)} – ${p.last_day ? fmtDay(p.last_day) : "tanpa batas"}${p.revoke_reason ? `<div class="cell-sub">${esc(p.revoke_reason)}</div>` : ""}</td>
+              <td>${esc(SOURCE[p.source] || p.source)}${p.order_code ? `<div class="cell-sub mono">${esc(p.order_code)}</div>` : ""}</td>
+              <td class="right">${p.revoked_at ? "" : `<button class="btn ghost sm" data-revoke="${p.id}">Cabut</button>`}</td></tr>`; }).join("")}
+            </tbody></table></div>` : ""}
+        </div>
+
+        <div class="card pad"><h3>Akun login</h3>
+          ${!m.has_access ? `<p class="muted" style="margin:0">Belum ada akses aktif, jadi data login belum bisa dikirim.</p>`
+            : m.banned ? `<p class="muted" style="margin:0">Member diblokir.</p>`
+            : `<p style="margin:0 0 10px">${m.account_sent_at ? `Terakhir dikirim lewat <b>${m.account_sent_via === "email" ? "Email" : "WhatsApp"}</b>, ${fmtDateTime(m.account_sent_at)}.` : `<span class="badge warn">Belum dikirim</span>`}</p>
+              <div class="flex"><button class="btn primary" data-send="email">${m.account_sent_at ? "Kirim ulang lewat Email" : "Kirim lewat Email"}</button>
+              ${m.whatsapp ? `<button class="btn wa" data-send="whatsapp">${m.account_sent_at ? "Kirim ulang lewat WhatsApp" : "Kirim lewat WhatsApp"}</button>` : ""}</div>
+              <p class="help">Setiap pengiriman membuat password baru. Password lama otomatis tidak berlaku.</p>`}
+        </div>
+
+        <div class="card pad"><h3>Data &amp; kontak</h3>
+          <form id="member-form">
+            <label class="field"><span>Nama</span><input type="text" name="name" value="${esc(m.name || "")}"></label>
+            <div class="row2"><label class="field"><span>WhatsApp</span><input type="text" name="whatsapp" value="${esc(m.whatsapp || "")}"></label>
+            <label class="field"><span>Media sosial</span><input type="text" name="social" value="${esc(m.social || "")}"></label></div>
+            <label class="field"><span>Catatan</span><textarea name="note" rows="2">${esc(m.note || "")}</textarea></label>
+            <div class="flex"><button class="btn" type="submit">Simpan</button>${m.whatsapp ? `<button class="btn ghost" type="button" data-wa="${esc(m.whatsapp)}">Chat WhatsApp</button>` : ""}</div>
+          </form>
+        </div>
+
+        <div class="card pad"><h3>Riwayat login</h3>
+          ${many ? `<div class="note warn mb">Akun ini dipakai di <b>${d.devices_30d} PC berbeda</b> dalam 30 hari terakhir. Mungkin dipinjamkan ke orang lain.</div>` : ""}
+          ${(d.logins || []).length ? `<table class="list"><tbody>${d.logins.map((l) => { const [t, c] = LOGIN_RESULT[l.result] || [l.result, ""]; return `<tr>
+            <td class="nowrap">${fmtDateTime(l.at)}</td><td><span class="badge ${c}">${esc(t)}</span></td><td class="cell-sub mono">PC ${esc(l.device)}</td></tr>`; }).join("")}</tbody></table>`
+            : `<p class="muted" style="margin:0">Belum pernah masuk ke Dzerofour Launcher.</p>`}
+        </div>
+
+        ${(d.orders || []).length ? `<div class="card pad"><h3>Order</h3><table class="list"><tbody>${d.orders.map((o) => `<tr>
+          <td class="nowrap">${fmtDate(o.submitted_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
+          <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+          <td class="num nowrap">${o.status === "approved" ? money(o.currency, o.agreed_price) : money(o.currency, o.list_price)}</td>
+          <td>${o.status === "approved" ? `<span class="badge ok">Disetujui</span>` : o.status === "rejected" ? `<span class="badge danger">Ditolak</span>` : `<span class="badge warn">Menunggu</span>`}</td></tr>`).join("")}</tbody></table></div>` : ""}
+
+        ${(d.reminders || []).length ? `<div class="card pad"><h3>Pengingat terkirim</h3><table class="list"><tbody>${d.reminders.map((r) => `<tr>
+          <td class="nowrap">${fmtDateTime(r.sent_at)}</td><td>${r.days_before ? `${r.days_before} hari sebelum habis` : "Saat habis"}</td>
+          <td>${r.channel === "email" ? "Email otomatis" : "WhatsApp"}</td></tr>`).join("")}</tbody></table></div>` : ""}
+
+        <div class="card pad"><h3>Blokir</h3>
+          ${m.banned ? `<button class="btn" data-ban="0">Buka blokir</button>`
+            : `<p class="muted" style="margin:0 0 10px">Untuk pelanggaran seperti menjual atau meminjamkan akun. Member yang diblokir tidak bisa masuk ke launcher.</p><button class="btn danger" data-ban="1">Blokir member ini</button>`}
+        </div>
+
+        <div class="card pad danger-zone"><h3>Hapus member</h3>
+          <p class="muted" style="margin:0 0 10px">Menghapus member ini beserta <b>semua datanya</b>: akses, akun login launcher, order, bukti bayar, dan riwayatnya. Tidak bisa dibatalkan.</p>
+          <button class="btn danger" data-delete-member>Hapus member ini</button>
+        </div>
+      </div>`;
+
+    $$("[data-close]", dr).forEach((b) => b.onclick = closeDrawer);
+    $$("[data-send]", dr).forEach((b) => b.onclick = async () => {
+      if (m.account_sent_at && !(await confirmBox("Kirim ulang data login?", "Password baru akan dibuat. Password yang lama tidak bisa dipakai lagi.", "Kirim ulang"))) return;
+      if (await sendAccount(m.id, b.dataset.send, b)) drawMember(dr, id);
+    });
+    dr.querySelector("#member-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target).entries());
+      const ok = await busy(e.submitter, () => db.rpc("update_customer", { p_customer: m.id, p_name: f.name, p_whatsapp: f.whatsapp, p_social: f.social, p_note: f.note }).then(() => true));
+      if (ok) { toast("Data disimpan."); changed(); }
+    };
+    $$("[data-revoke]", dr).forEach((b) => b.onclick = async () => {
+      const r = await modal({
+        title: "Cabut periode ini?",
+        body: `<p class="muted">Akses dari periode ini berhenti saat itu juga. Gunakan untuk refund atau anggota tim yang keluar.</p>
+          <label class="field"><span>Alasan</span><input type="text" name="reason" placeholder="Contoh: refund, keluar dari tim"></label>`,
+        buttons: [{ label: "Batal", value: null }, { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (x) => (!x.reason.trim() ? "Tulis alasannya." : "") }],
+      });
+      if (!r) return;
+      if (await busy(b, () => db.rpc("revoke_entitlement", { p_id: Number(b.dataset.revoke), p_reason: r.data.reason.trim() }).then(() => true))) {
+        toast("Periode dicabut."); changed(); drawMember(dr, id);
+      }
+    });
+    $$("[data-ban]", dr).forEach((b) => b.onclick = async () => {
+      if (b.dataset.ban === "0") {
+        if (!(await confirmBox("Buka blokir?", "Member bisa masuk ke launcher lagi selama masih punya masa aktif.", "Buka blokir"))) return;
+        if (await busy(b, () => db.rpc("set_ban", { p_customer: m.id, p_banned: false }).then(() => true))) { toast("Blokir dibuka."); changed(); drawMember(dr, id); }
+        return;
+      }
+      const r = await modal({
+        title: "Blokir member ini?",
+        body: `<p>Member tidak bisa masuk ke Dzerofour Launcher dan order barunya tidak bisa disetujui.</p>
+          <label class="field"><span>Alasan</span><input type="text" name="reason" placeholder="Contoh: akun dijual ke orang lain"></label>`,
+        buttons: [{ label: "Batal", value: null }, { label: "Blokir", value: true, cls: "danger solid", submit: true, validate: (x) => (!x.reason.trim() ? "Tulis alasannya." : "") }],
+      });
+      if (!r) return;
+      if (await busy(b, () => db.rpc("set_ban", { p_customer: m.id, p_banned: true, p_reason: r.data.reason.trim() }).then(() => true))) {
+        toast("Member diblokir."); changed(); drawMember(dr, id);
+      }
+    });
+    $$("[data-grant]", dr).forEach((b) => b.onclick = async () => { if (await grantDialog(m.email, m.name)) drawMember(dr, id); });
+    $$("[data-delete-member]", dr).forEach((b) => b.onclick = () => deleteMember(m, b));
+  }
+
+  // Hapus member: semua data di database dan akun login (lewat delete_customer), lalu file bukti bayarnya.
+  async function deleteMember(m, btn) {
+    const r = await modal({
+      title: "Hapus member ini?",
+      body: `<p><b>${esc(m.name || m.email)}</b><br><span class="muted">${esc(m.email)}</span></p>
+        <div class="note danger mb">Yang dihapus permanen:<ul style="margin:6px 0 0;padding-left:18px">
+          <li>Semua akses (Exclusive Member dan toolkit). Member langsung tidak bisa masuk ke Dzerofour Launcher.</li>
+          <li>Akun login launcher, sesi, dan riwayat login.</li>
+          <li>Semua order dan file bukti bayarnya. Pemasukan dari order itu ikut hilang dari laporan.</li>
+          <li>Catatan pengingat dan data kontak.</li></ul></div>
+        <p class="muted">Bila dia member lama, data lamanya tetap ada sehingga dia bisa daftar ulang lagi. Catatan di menu Aktivitas tetap disimpan.</p>
+        <label class="field"><span>Ketik email member untuk konfirmasi</span><input type="text" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(m.email)}"></label>`,
+      buttons: [{ label: "Batal", value: null }, {
+        label: "Hapus permanen", value: true, cls: "danger solid", submit: true,
+        validate: (x) => (String(x.confirm || "").trim().toLowerCase() !== m.email ? "Email yang diketik tidak sama." : ""),
+      }],
+    });
+    if (!r) return;
+    const res = await busy(btn, () => db.rpc("delete_customer", { p_customer: m.id, p_confirm_email: r.data.confirm.trim() }));
+    if (!res) return;
+    let filesNote = "";
+    if ((res.paths || []).length) {
+      try { await removeProofFiles(res.paths); }
+      catch { filesNote = " File bukti bayar belum terhapus dari penyimpanan; beri tahu pemilik."; }
+    }
+    toast(`${res.email} dihapus: ${res.orders} order, ${res.periods} periode akses${res.login_deleted ? ", akun login" : ""}.${filesNote}`, !!filesNote);
+    closeDrawer();
+    changed();
+    rerender();
+  }
+
+  async function grantDialog(email, name, team = false) {
+    const opts = S.products.map((p) => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join("");
+    const r = await modal({
+      title: team ? "Tambah anggota tim" : "Tambah masa aktif",
+      body: `${team ? `<label class="field"><span>Email (akun Google anggota)</span><input type="email" name="email" placeholder="nama@gmail.com"></label>
+          <label class="field"><span>Nama</span><input type="text" name="name"></label>`
+          : `<p class="muted">Untuk hadiah, kompensasi, atau koreksi. Tidak dihitung sebagai pemasukan. Bila masih ada masa aktif, tambahan ini disambung di akhirnya.</p>`}
+        ${team ? `<input type="hidden" name="product" value="${MEMBER_PRODUCT}"><input type="hidden" name="months" value="">`
+          : `<label class="field"><span>Produk</span><select name="product">${opts}</select></label>
+          <label class="field"><span>Lama</span><select name="months"><option value="1">1 bulan</option><option value="3">3 bulan</option><option value="6">6 bulan</option><option value="12" selected>12 bulan</option><option value="">Tanpa batas</option></select></label>
+          <label class="field"><span>Alasan</span><input type="text" name="note" placeholder="Contoh: kompensasi server down"></label>`}`,
+      buttons: [{ label: "Batal", value: null }, {
+        label: team ? "Tambahkan" : "Tambah", value: true, cls: "primary", submit: true,
+        validate: (x) => team ? (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x.email || "").trim()) ? "Isi email yang benar." : "")
+          : (!String(x.note || "").trim() ? "Tulis alasannya." : ""),
+      }],
+    });
+    if (!r) return false;
+    const res = await busy(null, () => db.rpc("grant_access", {
+      p_email: team ? r.data.email.trim() : email, p_product: r.data.product, p_months: r.data.months ? Number(r.data.months) : null,
+      p_team: team, p_name: team ? r.data.name : name, p_note: team ? "Anggota tim" : r.data.note,
+    }));
+    if (!res) return false;
+    toast(team ? "Anggota tim ditambahkan." : "Masa aktif ditambahkan.");
+    changed();
+    if (team) await askSendAccount(res.customer_id, "Anggota tim ditambahkan dengan akses tanpa batas.");
+    return true;
+  }
+
+  // ── Pengingat ───────────────────────────────────────────
+  pages.pengingat = async (tab = "perlu") => {
+    const all = await db.get("reminder_status", "order=days_left.asc,name.asc");
+    const need = all.filter((r) => r.due_kind !== null && !r.whatsapp_sent);
+    const rows = tab === "semua" ? all : need;
+    page().innerHTML = head("Pengingat", "Member yang masa aktifnya akan atau baru saja habis.") + `
+      <div class="note mb">Email pengingat dikirim <b>otomatis setiap pagi pukul 08.00</b>: 30 hari, 7 hari, dan 1 hari sebelum habis, lalu saat habis.
+        Kirim juga lewat WhatsApp supaya lebih pasti terbaca. Pesan sudah terisi otomatis.</div>
+      <div class="tabs"><button class="tab${tab !== "semua" ? " active" : ""}" data-go="pengingat/perlu">Perlu WhatsApp<span class="n">${need.length}</span></button>
+        <button class="tab${tab === "semua" ? " active" : ""}" data-go="pengingat/semua">Semua (±30 hari)<span class="n">${all.length}</span></button></div>
+      <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr><th>Nama</th><th>Produk</th><th>Berakhir</th><th>Email otomatis</th><th>WhatsApp</th></tr></thead><tbody>
+        ${rows.map((r, i) => `<tr>
+          <td class="click" data-member="${r.customer_id}"><div class="cell-main">${esc(r.name || "—")}</div><div class="cell-sub">${esc(r.email)}</div></td>
+          <td>${esc(r.product_name)}</td>
+          <td class="nowrap">${fmtDay(r.last_day)}<div><span class="badge ${r.days_left < 0 ? "danger" : r.days_left <= 7 ? "warn" : ""}">${daysText(r.days_left)}</span></div></td>
+          <td>${r.due_kind === null ? `<span class="faint">Belum waktunya</span>` : r.email_sent ? `<span class="badge ok">Terkirim</span>` : `<span class="faint">Menunggu jam 08.00</span>`}</td>
+          <td>${r.whatsapp_sent ? `<span class="badge ok">Sudah</span>` : r.due_kind === null ? `<span class="faint">—</span>`
+            : r.whatsapp ? `<button class="btn wa sm" data-remind="${i}">Kirim WhatsApp</button>` : `<span class="faint">Nomor kosong</span>`}</td></tr>`).join("")}
+        </tbody></table>` : empty(tab === "semua" ? "Tidak ada member yang mendekati masa habis" : "Semua pengingat WhatsApp sudah dikirim")}</div>`;
+    $$("[data-remind]").forEach((b) => b.onclick = async () => {
+      const r = rows[Number(b.dataset.remind)];
+      if (!openWa(r.whatsapp, waReminderText(r))) return;
+      const ok = await busy(b, () => db.rpc("log_whatsapp_reminder", { p_customer: r.customer_id, p_product: r.product_code, p_ends_at: r.ends_at, p_kind: r.due_kind }).then(() => true));
+      if (ok) { b.outerHTML = `<span class="badge ok">Sudah</span>`; loadDash().catch(() => {}); }
+    });
+  };
+
+  // ── Pemasukan ───────────────────────────────────────────
+  pages.pemasukan = async (arg = "") => {
+    const rows = await db.get("income_monthly", "order=month.desc");
+    const thisYear = todayWib().slice(0, 4);
+    const years = [...new Set([thisYear, ...rows.map((r) => r.month.slice(0, 4))])].sort().reverse();
+    const [year, month] = arg ? [arg.slice(0, 4), arg.length > 4 ? arg : ""] : [thisYear, ""];
+    const inYear = rows.filter((r) => r.month.startsWith(year));
+    const total = (cur, list) => list.filter((r) => r.currency === cur).reduce((s, r) => s + Number(r.total || 0), 0);
+    const count = (list) => list.reduce((s, r) => s + Number(r.orders || 0), 0);
+    const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((m) => m <= todayWib().slice(0, 7) || inYear.some((r) => r.month === m));
+
+    page().innerHTML = head("Pemasukan", "Dari order yang disetujui. Rupiah dan dolar dihitung terpisah.",
+      `<select id="year">${years.map((y) => `<option${y === year ? " selected" : ""}>${y}</option>`).join("")}</select>
+       <button class="btn" id="csv-year">Unduh ${year} (Excel)</button>`) + `
+      <div class="grid stats">
+        <div class="card stat"><div class="label">Total ${year} (Rupiah)</div><div class="value small">${money("IDR", total("IDR", inYear))}</div></div>
+        <div class="card stat"><div class="label">Total ${year} (Dolar)</div><div class="value small">${money("USD", total("USD", inYear))}</div></div>
+        <div class="card stat"><div class="label">Order disetujui</div><div class="value">${count(inYear)}</div></div>
+      </div>
+      <div class="card table-wrap"><table class="list"><thead><tr><th>Bulan</th><th class="num">Order</th><th class="num">Rupiah</th><th class="num">Dolar</th></tr></thead><tbody>
+        ${months.slice().reverse().map((m) => { const l = inYear.filter((r) => r.month === m); return `<tr class="click${m === month ? " sel" : ""}" data-go="pemasukan/${m}">
+          <td><b>${BULAN_PANJANG[Number(m.slice(5)) - 1]}</b></td><td class="num">${count(l) || "—"}</td>
+          <td class="num">${total("IDR", l) ? money("IDR", total("IDR", l)) : "—"}</td><td class="num">${total("USD", l) ? money("USD", total("USD", l)) : "—"}</td></tr>`; }).join("")}
+      </tbody></table></div>
+      <div id="month-detail"></div>`;
+    $("#year").onchange = (e) => go("pemasukan", e.target.value);
+    $("#csv-year").onclick = (e) => busy(e.target, () => exportCsv(`${year}-01-01`, `${Number(year) + 1}-01-01`, `pemasukan-${year}`));
+    if (!month) return;
+
+    const [from, to] = monthRange(month);
+    const list = await db.get("order_list", `status=eq.approved&decided_at=gte.${from}&decided_at=lt.${to}&order=decided_at.asc`);
+    $("#month-detail").innerHTML = `<div class="page-head mt"><div><h1 style="font-size:19px">${BULAN_PANJANG[Number(month.slice(5)) - 1]} ${year}</h1></div>
+      <div class="actions"><button class="btn" id="csv-month">Unduh bulan ini (Excel)</button></div></div>
+      <div class="card table-wrap">${list.length ? `<table class="list"><thead><tr><th>Tanggal</th><th>Pembeli</th><th>Produk</th><th class="num">Dibayar</th><th>Disetujui oleh</th></tr></thead><tbody>
+        ${list.map((o) => `<tr class="click" data-member="${o.customer_id}"><td class="nowrap">${fmtDate(o.decided_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
+          <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div></td>
+          <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+          <td class="num nowrap">${money(o.currency, o.agreed_price)}</td><td>${esc(o.decided_by_name || "—")}</td></tr>`).join("")}</tbody></table>`
+        : empty("Tidak ada order disetujui di bulan ini")}</div>`;
+    $("#csv-month").onclick = (e) => busy(e.target, () => exportCsv(from, to, `pemasukan-${month}`));
+    $("#month-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  // Rentang bulan dalam WIB, ditulis dengan offset +07:00.
+  const monthRange = (m) => {
+    const [y, mo] = m.split("-").map(Number);
+    const next = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
+    return [`${m}-01T00:00:00%2B07:00`, `${next}-01T00:00:00%2B07:00`];
+  };
+
+  async function exportCsv(from, to, name) {
+    if (!from.includes("T")) { from += "T00:00:00%2B07:00"; to += "T00:00:00%2B07:00"; }
+    const list = await db.get("order_list", `status=eq.approved&decided_at=gte.${from}&decided_at=lt.${to}&order=decided_at.asc`);
+    const head = ["Tanggal", "Nomor Order", "Nama", "Email", "WhatsApp", "Produk", "Jenis", "Mata Uang", "Harga Daftar", "Dibayar", "Disetujui Oleh"];
+    const cell = (v) => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const num = (cur, v) => (cur === "USD" ? String(Number(v || 0)).replace(".", ",") : String(Math.round(Number(v || 0))));
+    const lines = [head.join(";"), ...list.map((o) => [
+      new Intl.DateTimeFormat("id-ID", { timeZone: TZ, dateStyle: "short" }).format(new Date(o.decided_at)), o.code, o.name, o.email, o.whatsapp,
+      o.product_name, (ORDER_TYPE[o.order_type] || [o.order_type])[0], o.currency, num(o.currency, o.list_price), num(o.currency, o.agreed_price), o.decided_by_name,
+    ].map(cell).join(";"))];
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `${name}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast(`${list.length} order diunduh.`);
+  }
+
+  // ── Produk & Harga ──────────────────────────────────────
+  pages.produk = async () => {
+    S.products = await db.get("products", "select=*&order=sort");
+    page().innerHTML = head("Produk & Harga", "Harga baru berlaku untuk order berikutnya. Order lama tidak berubah.",
+      `<button class="btn primary" id="new-toolkit">Tambah toolkit</button>`) + `
+      <div class="note mb">Pilihan produk di Google Form diperbarui otomatis setiap pagi pukul 08.00. Hanya produk berstatus <b>Dijual</b> yang tampil di Form.</div>
+      <div class="card table-wrap"><table class="list"><thead><tr><th>Produk</th><th class="num">Harga</th><th class="num">Perpanjangan</th><th>Lama akses</th><th>Status</th><th></th></tr></thead><tbody>
+        ${S.products.map((p, i) => `<tr><td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub">${p.kind === "member" ? "Exclusive Member" : "Toolkit"}</div></td>
+          <td class="num nowrap">${money("IDR", p.price_idr)}<div class="cell-sub">${money("USD", p.price_usd)}</div></td>
+          <td class="num nowrap">${p.renew_idr == null ? `<span class="faint">—</span>` : `${money("IDR", p.renew_idr)}<div class="cell-sub">${money("USD", p.renew_usd)}</div>`}</td>
+          <td>${p.duration_months ? `${p.duration_months} bulan` : "Selamanya"}</td>
+          <td>${p.on_sale ? `<span class="badge ok">Dijual</span>` : `<span class="badge">Tidak dijual</span>`}</td>
+          <td class="right"><button class="btn sm" data-product="${i}">Ubah</button></td></tr>`).join("")}
+      </tbody></table></div>`;
+    $$("[data-product]").forEach((b) => b.onclick = () => productDialog(S.products[Number(b.dataset.product)]));
+    $("#new-toolkit").onclick = () => productDialog(null);
+  };
+
+  async function productDialog(p) {
+    const isNew = !p;
+    p = p || { kind: "toolkit", price_idr: 0, price_usd: 0, on_sale: false, sort: (S.products.length + 1) * 10 };
+    const v = (x) => (x == null ? "" : esc(x));
+    const r = await modal({
+      title: isNew ? "Tambah toolkit" : `Ubah ${p.name}`,
+      body: `<label class="field"><span>Nama produk</span><input type="text" name="name" value="${v(p.name)}"></label>
+        <div class="row2"><label class="field"><span>Harga (Rp)</span><input type="text" inputmode="numeric" name="price_idr" value="${v(p.price_idr)}"></label>
+        <label class="field"><span>Harga (USD)</span><input type="text" inputmode="decimal" name="price_usd" value="${v(p.price_usd)}"></label></div>
+        <div class="row2"><label class="field"><span>Perpanjangan (Rp)</span><input type="text" inputmode="numeric" name="renew_idr" value="${v(p.renew_idr)}"></label>
+        <label class="field"><span>Perpanjangan (USD)</span><input type="text" inputmode="decimal" name="renew_usd" value="${v(p.renew_usd)}"></label></div>
+        <div class="help" style="margin:-6px 0 12px">Kosongkan harga perpanjangan bila produk ini tidak punya harga perpanjangan.</div>
+        <label class="field"><span>Lama akses (bulan)</span><input type="text" inputmode="numeric" name="duration_months" value="${v(p.duration_months)}" placeholder="Kosong = selamanya"></label>
+        <label class="choice"><input type="checkbox" name="on_sale" value="1"${p.on_sale ? " checked" : ""}><span><b>Dijual</b><br><span class="muted">Tampil sebagai pilihan di Google Form.</span></span></label>`,
+      buttons: [{ label: "Batal", value: null }, {
+        label: "Simpan", value: true, cls: "primary", submit: true,
+        validate: (x) => !String(x.name || "").trim() ? "Isi nama produk." : parseMoney("IDR", x.price_idr) === null ? "Isi harga Rupiah." : parseMoney("USD", x.price_usd) === null ? "Isi harga USD." : "",
+      }],
+    });
+    if (!r) return;
+    const x = r.data;
+    const code = isNew ? x.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) : p.code;
+    if (isNew && (code.length < 2 || S.products.some((q) => q.code === code))) return toast("Nama itu sudah dipakai produk lain.", true);
+    const months = String(x.duration_months || "").replace(/\D/g, "");
+    const ok = await busy(null, () => db.rpc("save_product", { p: {
+      code, name: x.name.trim(), kind: p.kind,
+      price_idr: parseMoney("IDR", x.price_idr), price_usd: parseMoney("USD", x.price_usd),
+      renew_idr: parseMoney("IDR", x.renew_idr), renew_usd: parseMoney("USD", x.renew_usd),
+      duration_months: months ? Number(months) : null, on_sale: !!x.on_sale, sort: p.sort,
+    } }).then(() => true));
+    if (ok) { toast("Produk disimpan."); rerender(); }
+  }
+
+  // ── Tim ─────────────────────────────────────────────────
+  pages.tim = async () => {
+    const team = (await loadMembers(true)).filter((m) => m.is_team);
+    page().innerHTML = head("Tim", "Tester dan anggota tim Dzerofour. Akses tanpa batas dan tidak dihitung sebagai pemasukan.",
+      `<button class="btn primary" id="add-team">Tambah anggota tim</button>`) + `
+      <div class="card table-wrap">${team.length ? `<table class="list"><thead><tr><th>Nama</th><th>Status</th><th>Akun login</th><th>Login terakhir</th></tr></thead><tbody>
+        ${team.map((m) => `<tr class="click" data-member="${m.id}"><td><div class="cell-main">${esc(m.name || "—")}</div><div class="cell-sub">${esc(m.email)}</div></td>
+          <td>${m.has_access ? statusBadge(m) : `<span class="badge">Tidak aktif</span>`}</td><td>${accountBadge(m)}</td>
+          <td class="cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td></tr>`).join("")}</tbody></table>`
+        : empty("Belum ada anggota tim")}</div>
+      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya.</p>`;
+    $("#add-team").onclick = async () => { if (await grantDialog("", "", true)) rerender(); };
+  };
+
+  // ── Aktivitas ───────────────────────────────────────────
+  const ACTION = {
+    "order.masuk": "Order baru masuk", "order.setujui": "Menyetujui order", "order.tolak": "Menolak order", "order.buka": "Membuka lagi order",
+    "pelanggan.blokir": "Memblokir member", "pelanggan.buka-blokir": "Membuka blokir", "pelanggan.ubah": "Mengubah data member",
+    "akses.cabut": "Mencabut akses", "akses.beri": "Menambah masa aktif", "produk.simpan": "Mengubah produk", "pengaturan.ubah": "Mengubah pengaturan",
+    "akun.kirim-email": "Mengirim data login (Email)", "akun.kirim-whatsapp": "Mengirim data login (WhatsApp)", "akun.buat": "Membuat akun",
+    "akun.tautkan": "Menautkan akun", "akun.ganti-password": "Mengganti password", "pengingat.whatsapp": "Mengirim pengingat WhatsApp", "data-lama.impor": "Menyalin data lama",
+  };
+  pages.aktivitas = async () => {
+    const rows = await db.get("audit_log", "order=at.desc&limit=300");
+    const detail = (r) => {
+      const d = r.detail || {};
+      return [d.produk && productName(d.produk), d.harga, d.alasan, d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
+        .filter(Boolean).map(esc).join(" · ");
+    };
+    page().innerHTML = head("Aktivitas", "Catatan semua perubahan: siapa, kapan, dan apa. Tidak bisa diubah atau dihapus.") + `
+      <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr><th>Waktu</th><th>Oleh</th><th>Kegiatan</th><th>Untuk</th><th>Rincian</th></tr></thead><tbody>
+        ${rows.map((r) => `<tr><td class="nowrap">${fmtDateTime(r.at)}</td><td>${esc(S.admins[r.actor]?.name || (r.actor ? "Admin" : "Sistem"))}</td>
+          <td>${esc(ACTION[r.action] || r.action)}</td><td>${esc(r.target || "")}</td><td class="cell-sub">${detail(r)}</td></tr>`).join("")}</tbody></table>`
+        : empty("Belum ada aktivitas")}</div><p class="faint">Menampilkan 300 aktivitas terakhir.</p>`;
+  };
+
+  // ── Pengaturan ──────────────────────────────────────────
+  pages.pengaturan = async () => {
+    const rows = await db.get("settings", "select=key,value");
+    S.settings = Object.fromEntries(rows.map((s) => [s.key, s.value]));
+    const d = S.dash || (await loadDash());
+    const release = String(setting("release_at") || "").slice(0, 10);
+    const freeUntil = release ? addDays(release, Number(setting("legacy_free_min_days") || 150) - 1) : "";
+    const opened = setting("reregister_opened_at");
+    const days = Number(setting("reregister_deadline_days") || 15);
+    const openedDay = opened ? new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(opened)) : "";
+    const closeDay = opened ? addDays(openedDay, days) : "";
+    const left = opened ? Math.round((new Date(closeDay + "T00:00:00+07:00") - Date.now()) / 86400000) : null;
+    page().innerHTML = head("Pengaturan") + `
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items:start">
+        <div class="card pad"><h2>Link &amp; kontak</h2>
+          <form id="links">
+            <label class="field"><span>Link form order</span><div class="flex"><input type="text" readonly value="${esc(setting("form_url") || "")}" style="flex:1" placeholder="Diisi otomatis oleh Apps Script">
+              ${setting("form_url") ? `<button class="btn" type="button" data-copy="${esc(setting("form_url"))}">Salin</button>` : ""}</div></label>
+            <label class="field"><span>Link unduh Dzerofour Patch</span><input type="url" name="download_url" value="${esc(setting("download_url") || "")}" placeholder="https://drive.google.com/…">
+              <div class="help">Dicantumkan di pesan data login.</div></label>
+            <label class="field"><span>Website informasi</span><input type="url" name="info_url" value="${esc(setting("info_url") || "")}"></label>
+            <label class="field"><span>Nomor WhatsApp admin</span><input type="text" name="admin_whatsapp" value="${esc(setting("admin_whatsapp") || "")}" placeholder="081234567890">
+              <div class="help">Dicantumkan di email pengingat, supaya member bisa menghubungi admin.</div></label>
+            <button class="btn primary" type="submit">Simpan</button>
+          </form>
+        </div>
+
+        <div class="card pad"><h2>Daftar ulang member lama</h2>
+          <p class="muted" style="margin-top:0">${d.legacy_total ? `<b>${d.legacy_done}</b> dari ${d.legacy_total} member lama sudah daftar ulang.` : "Data member lama belum disalin. Pemilik perlu menjalankan importLegacy di Apps Script."}</p>
+          ${opened ? `<div class="note ${left > 0 ? "ok" : "warn"}">Dibuka ${fmtDay(openedDay, true)}. ${left > 0 ? `Daftar ulang gratis berakhir ${fmtDay(addDays(closeDay, -1), true)} (sisa ${left} hari).` : `Masa daftar ulang gratis sudah berakhir ${fmtDay(addDays(closeDay, -1), true)}. Member lama sekarang membayar setengah harga.`}</div>`
+            : `<div class="note warn">Belum dibuka. Selama belum dibuka, member lama yang memenuhi syarat tetap bisa daftar ulang gratis tanpa batas waktu.</div>
+               <button class="btn primary mt" id="open-rereg">Mulai masa daftar ulang hari ini</button>`}
+          <ul class="muted" style="padding-left:18px;margin-bottom:0">
+            <li>Gratis bila masa lama berakhir <b>${fmtDay(freeUntil, true)}</b> atau sesudahnya, dan mendaftar dalam ${days} hari sejak dibuka.</li>
+            <li>Selain itu membayar setengah harga, dan sisa masa lamanya tetap berjalan.</li>
+            <li>Pembeli toolkit lama daftar ulang gratis untuk toolkit yang sama.</li>
+          </ul>
+        </div>
+
+        <div class="card pad"><h2>Aturan langganan</h2>
+          <dl class="kv">
+            <dt>Rilis Dzerofour Patch</dt><dd>${fmtDay(release, true)}</dd>
+            <dt>Masa langganan</dt><dd>12 bulan sejak disetujui</dd>
+            <dt>Perpanjangan</dt><dd>Setengah harga, sampai ${setting("renewal_grace_days") || 30} hari setelah habis. Lewat dari itu dihitung langganan baru.</dd>
+            <dt>Perpanjang lebih awal</dt><dd>Disambung dari tanggal habis, sisa hari tidak hilang.</dd>
+            <dt>Pengingat email</dt><dd>${(setting("reminder_days") || []).map((x) => (x ? `${x} hari sebelum` : "saat habis")).join(", ")}</dd>
+            <dt>Satu akun</dt><dd>Hanya aktif di satu PC pada satu waktu.</dd>
+          </dl>
+          <p class="faint" style="margin-bottom:0">Aturan ini diubah oleh pemilik.</p>
+        </div>
+
+        <div class="card pad"><h2>Tampilan</h2>
+          <p class="muted" style="margin-top:0">Otomatis mengikuti setelan terang/gelap di HP atau laptop.</p>
+          ${themeSwitch()}
+        </div>
+
+        <div class="card pad"><h2>Akun saya</h2>
+          <p class="muted" style="margin-top:0">${esc(S.me.name)} · ${esc(session.user.email)}</p>
+          <form id="pw">
+            <label class="field"><span>Password baru</span><input type="password" name="p1" autocomplete="new-password"></label>
+            <label class="field"><span>Ulangi password baru</span><input type="password" name="p2" autocomplete="new-password"></label>
+            <button class="btn" type="submit">Ganti password</button>
+          </form>
+        </div>
+      </div>`;
+
+    $("#links").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target).entries());
+      const work = Object.entries(f).filter(([k, v]) => (setting(k) || "") !== v.trim());
+      if (!work.length) return toast("Tidak ada yang berubah.");
+      const ok = await busy(e.submitter, () => Promise.all(work.map(([k, v]) => db.rpc("set_setting", { p_key: k, p_value: v.trim() }))).then(() => true));
+      if (ok) { toast("Pengaturan disimpan."); rerender(); }
+    };
+    const openBtn = $("#open-rereg");
+    if (openBtn) openBtn.onclick = async () => {
+      if (!(await confirmBox("Mulai masa daftar ulang?", `Mulai hari ini, member lama punya waktu <b>${days} hari</b> untuk daftar ulang gratis. Kirim link form ke mereka setelah ini.`, "Mulai"))) return;
+      if (await busy(openBtn, () => db.rpc("set_setting", { p_key: "reregister_opened_at", p_value: new Date().toISOString() }).then(() => true))) { toast("Masa daftar ulang dimulai."); rerender(); }
+    };
+    $("#pw").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target).entries());
+      if (f.p1.length < 10) return toast("Password minimal 10 karakter.", true);
+      if (f.p1 !== f.p2) return toast("Kedua password tidak sama.", true);
+      if (await busy(e.submitter, () => request("/auth/v1/user", { method: "PUT", body: { password: f.p1 } }).then(() => true))) { toast("Password diganti."); e.target.reset(); }
+    };
+  };
+
+  // ── Bantuan ─────────────────────────────────────────────
+  pages.bantuan = async () => {
+    const q = (t, a) => `<details><summary>${t}</summary>${a}</details>`;
+    page().innerHTML = head("Bantuan", "Panduan singkat pekerjaan sehari-hari.") + `<div class="card pad faq">
+      ${q("Alur pembeli baru dari awal sampai selesai", `<ol>
+        <li>Pembeli chat WhatsApp. Kirim <b>link form order</b> (tombol <b>Salin</b> ada di Beranda).</li>
+        <li>Pembeli mengisi form dan wajib melampirkan bukti bayar berupa gambar (foto atau screenshot). Order muncul di menu <b>Order</b>.</li>
+        <li>Periksa bukti bayar (klik gambarnya untuk memperbesar). Cocokkan dengan mutasi rekening.</li>
+        <li>Isi <b>Harga yang dibayar</b> bila berbeda dari harga daftar, lalu klik <b>Setujui</b>.</li>
+        <li>Pilih <b>Kirim lewat Email</b> atau <b>Kirim lewat WhatsApp</b> untuk mengirim email dan password login.</li></ol>`)}
+      ${q("Bukti bayar tidak jelas atau palsu", `<p>Klik <b>Tolak</b>, pilih alasannya. Pembeli tidak menerima pemberitahuan otomatis, jadi kabari lewat WhatsApp (tombol <b>Chat</b> di kartu order).</p>`)}
+      ${q("Order tanpa bukti bayar (tagih bukti bayar)", `<ol>
+        <li>Buka <b>Order → Tanpa bukti</b>. Di sini ada semua order berbayar yang belum ada bukti bayarnya, termasuk yang sudah disetujui.</li>
+        <li>Klik <b>Tagih bukti bayar</b>. WhatsApp terbuka dengan pesan yang sudah terisi; tekan kirim.</li>
+        <li>Setelah member membalas dengan foto atau screenshot, simpan gambarnya di HP/laptop, lalu klik <b>Lampirkan bukti</b> dan pilih gambar itu.</li>
+        <li>Bukti langsung muncul di kartu order dan order hilang dari daftar Tanpa bukti.</li></ol>`)}
+      ${q("Menghapus member", `<p>Buka member tersebut, gulir ke bawah, klik <b>Hapus member ini</b>, lalu ketik email member untuk konfirmasi. Semua akses, akun login launcher, order, bukti bayar, dan riwayatnya terhapus permanen dan tidak bisa dikembalikan. Untuk pelanggaran yang mungkin perlu dibuka lagi, pakai <b>Blokir</b> saja.</p>`)}
+      ${q("Salah menolak order",`<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
+      ${q("Salah menyetujui order atau ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periode yang salah dan tulis alasannya. Bila uang dikembalikan, catat juga di kolom Catatan member. Pemasukan dari order itu tetap tercatat; beri tahu pemilik.</p>`)}
+      ${q("Member lupa password atau tidak menerima email", `<p>Buka member tersebut, klik <b>Kirim ulang lewat Email</b> atau <b>Kirim ulang lewat WhatsApp</b>. Password baru dibuat otomatis. Bila email tidak masuk, minta member memeriksa folder Spam, atau kirim lewat WhatsApp.</p>`)}
+      ${q("Member bilang tidak bisa masuk ke launcher", `<p>Buka member tersebut dan lihat <b>Riwayat login</b>:</p><ul>
+        <li><b>Dipakai di PC lain</b>: normal. Satu akun hanya aktif di satu PC. Minta member login lagi dengan password.</li>
+        <li><b>Langganan habis</b>: tawarkan perpanjangan.</li>
+        <li><b>Diblokir</b> atau <b>Akses dicabut</b>: sesuai keputusan sebelumnya.</li>
+        <li><b>Versi launcher lama</b>: minta member mengunduh launcher terbaru.</li>
+        <li>Tidak ada riwayat sama sekali: periksa email yang dipakai, lalu kirim ulang data login.</li></ul>`)}
+      ${q("Perpanjangan", `<p>Member mengisi form order yang sama. Sistem otomatis mengenali perpanjangan dan memasang <b>setengah harga</b>. Masa aktif baru disambung dari tanggal habis, jadi sisa hari member tidak hilang. Member yang sudah menerima data login tidak perlu dikirimi lagi.</p>`)}
+      ${q("Member lama (daftar ulang)", `<p>Member lama juga mengisi form order. Bila dulu memakai email lain, mereka mengisi kolom <b>Email lama</b>. Sistem menghitung sendiri apakah gratis atau setengah harga; harga daftar di kartu order sudah menyesuaikan.</p>`)}
+      ${q("Pengingat masa habis", `<p>Email dikirim otomatis setiap pagi. Buka menu <b>Pengingat</b> dan klik <b>Kirim WhatsApp</b> untuk setiap member di daftar <b>Perlu WhatsApp</b>. Pesan sudah terisi, tinggal tekan kirim di WhatsApp.</p>`)}
+      ${q("Akun dipinjamkan atau dijual", `<p>Tanda-tandanya: di Riwayat login ada peringatan <b>dipakai di banyak PC</b>. Konfirmasi dulu ke member. Bila terbukti melanggar, klik <b>Blokir member ini</b> dan tulis alasannya.</p>`)}
+      ${q("Laporan pemasukan", `<p>Menu <b>Pemasukan</b> menampilkan total per bulan. Klik bulannya untuk melihat rincian, lalu <b>Unduh bulan ini (Excel)</b>. File bisa dibuka langsung di Excel.</p>`)}
+      ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, ambil screenshot layarnya (di HP: tombol power + volume bawah; di laptop: <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
+      ${q("Pasang panel di layar utama HP", `<p>Buka panel di Chrome HP, ketuk menu <b>⋮</b> di kanan atas, lalu pilih <b>Tambahkan ke layar utama</b> (atau <b>Instal aplikasi</b>). Ikon D04 Admin muncul di layar HP dan terbuka seperti aplikasi.</p>`)}
+      ${q("Tema terang atau gelap", `<p>Ketuk ikon bulan/matahari di kanan atas, atau buka <b>Pengaturan → Tampilan</b>. Pilihan <b>Otomatis</b> mengikuti setelan HP.</p>`)}
+    </div>`;
+  };
+
+  // ════════════════════════════════════════════════════════ klik global
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.closest("[data-theme-toggle]")) { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); return; }
+    const ts = t.closest("[data-theme-set]");
+    if (ts) { setTheme(ts.dataset.themeSet); return; }
+    if (t.closest("[data-more]")) { openMore(); return; }
+    if (t.closest("[data-logout]")) { closeSheet(); signOut(); return; }
+    const goEl = t.closest("[data-go]");
+    if (goEl) { e.preventDefault(); const [n, a] = goEl.dataset.go.split("/"); if (n === "member" && a) memberQuery = ""; go(n, a || ""); return; }
+    const copyEl = t.closest("[data-copy]");
+    if (copyEl) { copy(copyEl.dataset.copy); return; }
+    const waEl = t.closest("[data-wa]");
+    if (waEl) { e.stopPropagation(); openWa(waEl.dataset.wa, ""); return; }
+    const pr = t.closest("[data-proof-path]");
+    if (pr) { viewProof(pr.dataset.proofPath); return; }
+    const ask = t.closest("[data-ask-proof]");
+    if (ask) { askProof(Number(ask.dataset.askProof), ask); return; }
+    const att = t.closest("[data-attach-proof]");
+    if (att) { attachProof(Number(att.dataset.attachProof), att); return; }
+    const ap = t.closest("[data-approve]");
+    if (ap) { approveOrder(Number(ap.dataset.approve), ap); return; }
+    const rj = t.closest("[data-reject]");
+    if (rj) { rejectOrder(Number(rj.dataset.reject), rj); return; }
+    const ro = t.closest("[data-reopen]");
+    if (ro) { e.stopPropagation(); busy(ro, () => db.rpc("reopen_order", { p_order: Number(ro.dataset.reopen) })).then(() => { toast("Order dikembalikan ke Menunggu."); changed(); rerender(); }); return; }
+    const mem = t.closest("[data-member]");
+    if (mem && mem.dataset.member && mem.dataset.member !== "null" && !t.closest("button, a, input")) { openMember(mem.dataset.member); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$(".modal-back")) closeDrawer(); else if (e.key === "Escape") closeSheet(); });
+
+  // ════════════════════════════════════════════════════════ masuk / keluar
+  function signOut(message) {
+    const token = session?.access_token;
+    session = null; localStorage.removeItem(SKEY);
+    if (token) fetch(`${BASE}/auth/v1/logout`, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + token } }).catch(() => {});
+    showLogin(message);
+  }
+
+  function showLogin(message) {
+    $("#app").hidden = true; $("#login").hidden = false;
+    $("#layer").innerHTML = "";
+    const err = $("#login-error");
+    err.hidden = !message; err.textContent = message || ""; err.classList.remove("ok");
+    $("#pass-form").hidden = true; $("#login-form").hidden = false;
+    $("#login-form [name=email]").focus();
+  }
+
+  async function start() {
+    if (!BASE || !KEY) { showLogin("Panel belum dikonfigurasi (config.js)."); return; }
+    if (!session) { showLogin(); return; }
+    try {
+      const isAdmin = await db.rpc("is_admin");
+      if (!isAdmin) { signOut("Akun ini bukan akun admin."); return; }
+      await loadBase();
+    } catch (e) {
+      if (!session) return;
+      showLogin(e.message); return;
+    }
+    $("#login").hidden = true; $("#app").hidden = false;
+    $$("[data-me-name]").forEach((el) => el.textContent = S.me.name);
+    $$("[data-me-email]").forEach((el) => el.textContent = session.user.email);
+    loadDash().catch(() => {});
+    route();
+  }
+
+  $("#login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target).entries());
+    const btn = e.target.querySelector("button");
+    btn.disabled = true; btn.textContent = "Memeriksa…";
+    try { await authToken("password", { email: f.email.trim(), password: f.password }); await start(); }
+    catch (err) { showLogin(err.message); }
+    finally { btn.disabled = false; btn.textContent = "Masuk"; }
+  });
+
+  // ════════════════════════════════════════════════════════ lupa / buat password
+  // Link di email membawa admin kembali ke panel dengan sesi sementara (#...type=recovery),
+  // lalu admin mengetik password barunya sendiri.
+  const PANEL_URL = location.origin + location.pathname;
+
+  function loginMessage(text, ok) {
+    const err = $("#login-error");
+    err.hidden = !text; err.textContent = text || ""; err.classList.toggle("ok", !!ok);
+  }
+
+  $("#forgot").onclick = async () => {
+    const input = $("#login-form [name=email]");
+    const email = input.value.trim();
+    if (!email || !input.checkValidity()) { loginMessage("Isi email dulu di kolom Email, lalu klik link ini lagi."); input.focus(); return; }
+    const btn = $("#forgot");
+    btn.disabled = true;
+    try {
+      const res = await call(`${BASE}/auth/v1/recover?redirect_to=${encodeURIComponent(PANEL_URL)}`, {
+        method: "POST", headers: { apikey: KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+      });
+      if (!res.ok) throw new ApiError(friendly(await res.json().catch(() => ({})), res.status));
+      loginMessage(`Link untuk membuat password sudah dikirim ke ${email}. Buka email itu (cek juga folder Spam), lalu klik linknya.`, true);
+    } catch (e) { loginMessage(e.message); }
+    finally { btn.disabled = false; }
+  };
+
+  function showPassForm(message) {
+    $("#login-form").hidden = true; $("#pass-form").hidden = false;
+    $("#pass-email").textContent = session?.user?.email ? `Untuk akun ${session.user.email}` : "";
+    const err = $("#pass-error");
+    err.hidden = !message; err.textContent = message || "";
+    $("#pass-form [name=password]").focus();
+  }
+
+  $("#pass-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target).entries());
+    if (f.password.length < 10) { showPassForm("Password minimal 10 karakter."); return; }
+    if (f.password !== f.password2) { showPassForm("Kedua password tidak sama. Ketik ulang."); return; }
+    const btn = e.target.querySelector("button");
+    btn.disabled = true; btn.textContent = "Menyimpan…";
+    try {
+      await request("/auth/v1/user", { method: "PUT", body: { password: f.password } });
+      e.target.reset();
+      $("#pass-form").hidden = true; $("#login-form").hidden = false;
+      toast("Password tersimpan.");
+      await start();
+    } catch (err) {
+      const m = /same|different/i.test(err.message) ? "Password baru tidak boleh sama dengan yang lama."
+        : /weak|at least|characters/i.test(err.message) ? "Password terlalu lemah. Pakai minimal 8 karakter, campur huruf dan angka." : err.message;
+      showPassForm(m);
+    } finally { btn.disabled = false; btn.textContent = "Simpan password"; }
+  });
+
+  // Membaca hasil klik link email. Mengembalikan true bila admin harus membuat password dulu.
+  async function readEmailLink() {
+    const h = location.hash.slice(1);
+    if (!/(^|&)(access_token|error)=/.test(h)) return false;
+    const p = new URLSearchParams(h);
+    history.replaceState(null, "", PANEL_URL);
+    if (p.get("error")) {
+      const expired = /expired|invalid/i.test(p.get("error_code") + " " + p.get("error_description"));
+      $("#login").hidden = false; $("#app").hidden = true;
+      loginMessage(expired ? "Link sudah kedaluwarsa atau sudah dipakai. Klik \"Lupa password\" untuk minta link baru." : "Link tidak bisa dipakai. Minta link baru.");
+      return true;
+    }
+    if (p.get("type") !== "recovery" && p.get("type") !== "invite") return false;
+    session = {
+      access_token: p.get("access_token"), refresh_token: p.get("refresh_token"),
+      expires_at: Number(p.get("expires_at")) || Math.floor(Date.now() / 1000) + Number(p.get("expires_in") || 3600),
+      user: {},
+    };
+    try {
+      const u = await request("/auth/v1/user");
+      session.user = { id: u.id, email: u.email };
+      localStorage.setItem(SKEY, JSON.stringify(session));
+    } catch (e) { session = null; localStorage.removeItem(SKEY); $("#login").hidden = false; loginMessage(e.message); return true; }
+    $("#app").hidden = true; $("#login").hidden = false;
+    showPassForm();
+    return true;
+  }
+  window.addEventListener("hashchange", () => { if (session && !$("#app").hidden) route(); });
+  // Angka di menu diperbarui tiap 2 menit selama panel terbuka.
+  setInterval(() => { if (session && !document.hidden && !$("#app").hidden) loadDash().catch(() => {}); }, 120_000);
+
+  readEmailLink().then((handled) => { if (!handled) start(); });
+})();
