@@ -382,6 +382,7 @@
       <button type="button" data-theme-set="light">${ic("sun")}Terang</button>
       <button type="button" data-theme-set="dark">${ic("moon")}Gelap</button></div>`;
   darkQuery.addEventListener?.("change", applyTheme);
+  window.addEventListener("storage", (e) => { if (e.key === THEME_KEY) applyTheme(); }); // tab lain mengganti tema
   applyTheme();
 
   function closeSheet() { $$(".modal-back.sheet").forEach((el) => el.remove()); }
