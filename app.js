@@ -13,6 +13,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const ic = (name) => `<svg class="ic"><use href="#i-${name}"/></svg>`;
+  const canHover = window.matchMedia("(hover: hover)").matches; // komputer: boleh fokus otomatis ke kolom isian
   const BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
   const BULAN_PANJANG = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
   const TZ = "Asia/Jakarta";
@@ -193,7 +195,7 @@
       document.addEventListener("keydown", onKey);
       $("#layer").appendChild(back);
       const first = form.querySelector("input:not([type=hidden]):not([type=radio]):not([type=checkbox]), textarea, select");
-      if (first) first.focus();
+      if (first && canHover) first.focus();
       if (onOpen) onOpen(form);
     });
   }
@@ -342,14 +344,77 @@
     const [name, arg = ""] = (location.hash.replace(/^#/, "") || "beranda").split("/");
     const fn = pages[name] || pages.beranda;
     current = { name: pages[name] ? name : "beranda", arg: decodeURIComponent(arg) };
-    $$(".nav").forEach((b) => b.classList.toggle("active", b.dataset.go === current.name));
+    $$(".nav, .tabbar [data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === current.name));
+    $(".tabbar [data-more]").classList.toggle("active", !TABBAR.includes(current.name));
     page().innerHTML = `<div class="loading">Memuat…</div>`;
-    closeDrawer();
-    try { await fn(current.arg || undefined); }
+    removeDrawer();
+    closeSheet();
+    try { await fn(current.arg || undefined); applyTheme(); }
     catch (e) { page().innerHTML = `<div class="note danger">${esc(e.message || e)}</div>`; }
     page().scrollTop = 0; window.scrollTo(0, 0);
   }
   const rerender = () => route();
+
+  // ── Menu bawah (HP) & tema ──────────────────────────────
+  const TABBAR = ["beranda", "order", "member", "pengingat"];
+  const MORE = [["pemasukan", "Pemasukan", "chart"], ["produk", "Produk & Harga", "box"], ["tim", "Tim", "star"],
+    ["aktivitas", "Aktivitas", "list"], ["pengaturan", "Pengaturan", "sliders"], ["bantuan", "Bantuan", "help"]];
+
+  const THEME_KEY = "d04admin.theme";
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  const themePref = () => { try { return localStorage.getItem(THEME_KEY) || "auto"; } catch { return "auto"; } };
+  function applyTheme() {
+    const p = themePref();
+    const dark = p === "dark" || (p === "auto" && darkQuery.matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    $('meta[name="theme-color"]').content = dark ? "#0a0f13" : "#10171f";
+    // Ikon tombol menunjukkan tema yang akan dipilih bila diklik.
+    $$("[data-theme-toggle] use").forEach((u) => u.setAttribute("href", dark ? "#i-sun" : "#i-moon"));
+    $$("[data-theme-toggle]").forEach((b) => b.title = dark ? "Pakai tema terang" : "Pakai tema gelap");
+    $$("[data-theme-set]").forEach((b) => b.classList.toggle("on", b.dataset.themeSet === p));
+  }
+  function setTheme(p) {
+    try { p === "auto" ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, p); } catch { /* mode privat */ }
+    applyTheme();
+  }
+  const themeSwitch = () => `<div class="seg" role="group" aria-label="Tema">
+      <button type="button" data-theme-set="auto">${ic("auto")}Otomatis</button>
+      <button type="button" data-theme-set="light">${ic("sun")}Terang</button>
+      <button type="button" data-theme-set="dark">${ic("moon")}Gelap</button></div>`;
+  darkQuery.addEventListener?.("change", applyTheme);
+  applyTheme();
+
+  function closeSheet() { $$(".modal-back.sheet").forEach((el) => el.remove()); }
+  function openMore() {
+    closeSheet();
+    const back = document.createElement("div");
+    back.className = "modal-back sheet";
+    back.innerHTML = `<div class="modal"><div class="modal-head"><h3>Menu lainnya</h3></div><div class="modal-body">
+      <div class="sheet-list">${MORE.map(([k, l, i]) => `<button type="button" data-go="${k}" class="${current.name === k ? "active" : ""}">${ic(i)}${esc(l)}<svg class="ic chev"><use href="#i-chevron"/></svg></button>`).join("")}</div>
+      <div class="sheet-me"><div class="me-text"><b>${esc(S.me?.name || "")}</b><span class="muted">${esc(session?.user?.email || "")}</span></div>
+        <button class="btn sm" type="button" data-logout>${ic("logout")}Keluar</button></div>
+      <div style="padding:12px 0 6px"><div class="muted" style="font-size:13px;margin-bottom:6px">Tema tampilan</div>${themeSwitch()}</div>
+    </div></div>`;
+    back.addEventListener("click", (e) => { if (e.target === back || e.target.closest("[data-go]")) closeSheet(); });
+    $("#layer").appendChild(back);
+    applyTheme();
+  }
+
+  // Di HP tabel tampil sebagai kartu; setiap sel diberi label dari judul kolomnya.
+  function labelTables(root) {
+    root.querySelectorAll("table.list:not([data-labeled])").forEach((t) => {
+      t.dataset.labeled = "1";
+      const heads = Array.from(t.querySelectorAll("thead th")).map((th) => th.textContent.trim());
+      if (!heads.length) { t.classList.add("nohead"); return; }
+      t.querySelectorAll("tbody tr").forEach((tr) => Array.from(tr.children).forEach((td, i) => td.setAttribute("data-label", heads[i] || "")));
+    });
+  }
+  let labelPending = false;
+  new MutationObserver(() => {
+    if (labelPending) return;
+    labelPending = true;
+    requestAnimationFrame(() => { labelPending = false; labelTables(document.body); });
+  }).observe(document.body, { childList: true, subtree: true });
 
   // ── Beranda ─────────────────────────────────────────────
   pages.beranda = async () => {
@@ -373,7 +438,7 @@
       </div>
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))">
         <div class="card pad"><h2>Yang perlu dikerjakan</h2>
-          ${todo.length ? todo.map(([t, to, b]) => `<div class="flex" style="padding:9px 0;border-bottom:1px solid var(--line)"><span>${t}</span><span class="spacer"></span><button class="btn sm" data-go="${to}">${b}</button></div>`).join("")
+          ${todo.length ? todo.map(([t, to, b]) => `<div class="todo"><span>${t}</span><span class="spacer"></span><button class="btn sm" data-go="${to}">${b}</button></div>`).join("")
             : `<p class="muted" style="margin:0">Semua pekerjaan sudah beres. Tidak ada yang menunggu.</p>`}
         </div>
         <div class="card pad"><h2>Link order untuk pembeli</h2>
@@ -382,7 +447,7 @@
             : `<p class="muted" style="margin:0">Link Form belum tersedia. Pemilik perlu menjalankan setup Apps Script.</p>`}
           ${d.legacy_total ? `<h2 class="mt">Daftar ulang member lama</h2>
             <div class="flex"><b>${d.legacy_done}</b><span class="muted">dari ${d.legacy_total} orang sudah daftar ulang</span></div>
-            <div style="height:8px;background:var(--gray-soft);border-radius:9px;margin-top:8px;overflow:hidden"><div style="height:100%;width:${Math.round(d.legacy_done / d.legacy_total * 100)}%;background:var(--brand)"></div></div>` : ""}
+            <div class="progress"><div style="width:${Math.round(d.legacy_done / d.legacy_total * 100)}%"></div></div>` : ""}
         </div>
       </div>`;
   };
@@ -515,7 +580,7 @@
     const list = await loadMembers(true);
     const f = MEMBER_FILTERS.find((x) => x[0] === filter) || MEMBER_FILTERS[0];
     page().innerHTML = head("Member", "Semua pembeli Exclusive Member, toolkit, dan tim. Klik nama untuk melihat detail.") + `
-      <div class="toolbar"><div class="search"><input type="text" id="member-search" placeholder="Cari nama, email, atau nomor WhatsApp" value="${esc(memberQuery)}"></div></div>
+      <div class="toolbar"><div class="search">${ic("search")}<input type="text" id="member-search" inputmode="search" enterkeyhint="search" placeholder="Cari nama, email, atau nomor WA" value="${esc(memberQuery)}"></div></div>
       <div class="tabs">${MEMBER_FILTERS.map(([k, l, fn]) => `<button class="tab${k === f[0] ? " active" : ""}" data-go="member/${k}">${l}<span class="n">${list.filter(fn).length}</span></button>`).join("")}</div>
       <div class="card table-wrap" id="member-table"></div>`;
     const draw = () => {
@@ -535,19 +600,26 @@
     };
     draw();
     $("#member-search").addEventListener("input", debounce((e) => { memberQuery = e.target.value; draw(); }, 120));
-    $("#member-search").focus();
+    if (canHover) $("#member-search").focus();
   };
 
   // ── Detail member (panel samping) ───────────────────────
-  function closeDrawer() { $("#layer").querySelectorAll(".drawer, .drawer-back").forEach((el) => el.remove()); }
+  // Detail member dicatat di riwayat browser, supaya tombol Kembali di HP menutup detail, bukan keluar dari panel.
+  function removeDrawer() { $("#layer").querySelectorAll(".drawer, .drawer-back").forEach((el) => el.remove()); }
+  function closeDrawer() {
+    if (!$(".drawer")) return;
+    if (history.state?.d04drawer) history.back(); else removeDrawer();
+  }
+  window.addEventListener("popstate", () => { if (!history.state?.d04drawer) { removeDrawer(); closeSheet(); } });
 
   async function openMember(id) {
-    closeDrawer();
+    removeDrawer();
     const back = document.createElement("div"); back.className = "drawer-back";
     const dr = document.createElement("aside"); dr.className = "drawer"; dr.dataset.id = id;
     dr.innerHTML = `<div class="loading">Memuat…</div>`;
     back.addEventListener("click", closeDrawer);
     $("#layer").append(back, dr);
+    if (!history.state?.d04drawer) history.pushState({ d04drawer: 1 }, "");
     try { await drawMember(dr, id); } catch (e) { dr.innerHTML = `<div class="drawer-body"><div class="note danger">${esc(e.message)}</div></div>`; }
   }
 
@@ -565,8 +637,9 @@
     const many = d.devices_30d > 3;
 
     dr.innerHTML = `
-      <div class="drawer-head"><div><h2>${esc(m.name || m.email)}</h2><div class="muted">${esc(m.email)}</div><div class="flex mt" style="margin-top:6px">${statusBadge(m)}${m.is_team ? `<span class="badge info">Tim</span>` : ""}</div></div>
-        <button class="close" data-close title="Tutup">×</button></div>
+      <div class="drawer-head"><button class="icon-btn back" data-close title="Kembali">${ic("back")}</button>
+        <div class="grow"><h2>${esc(m.name || m.email)}</h2><div class="muted">${esc(m.email)}</div><div class="flex" style="margin-top:6px">${statusBadge(m)}${m.is_team ? `<span class="badge info">Tim</span>` : ""}</div></div>
+        <button class="icon-btn close" data-close title="Tutup">${ic("close")}</button></div>
       <div class="drawer-body">
         ${m.banned ? `<div class="note danger"><b>Diblokir.</b> ${esc(m.ban_reason || "")}<br>Member ini tidak bisa masuk ke Dzerofour Launcher.</div>` : ""}
 
@@ -624,7 +697,7 @@
         </div>
       </div>`;
 
-    dr.querySelector("[data-close]").onclick = closeDrawer;
+    $$("[data-close]", dr).forEach((b) => b.onclick = closeDrawer);
     $$("[data-send]", dr).forEach((b) => b.onclick = async () => {
       if (m.account_sent_at && !(await confirmBox("Kirim ulang data login?", "Password baru akan dibuat. Password yang lama tidak bisa dipakai lagi.", "Kirim ulang"))) return;
       if (await sendAccount(m.id, b.dataset.send, b)) drawMember(dr, id);
@@ -743,7 +816,7 @@
         <div class="card stat"><div class="label">Order disetujui</div><div class="value">${count(inYear)}</div></div>
       </div>
       <div class="card table-wrap"><table class="list"><thead><tr><th>Bulan</th><th class="num">Order</th><th class="num">Rupiah</th><th class="num">Dolar</th></tr></thead><tbody>
-        ${months.slice().reverse().map((m) => { const l = inYear.filter((r) => r.month === m); return `<tr class="click${m === month ? " sel" : ""}" data-go="pemasukan/${m}" style="${m === month ? "background:var(--brand-soft)" : ""}">
+        ${months.slice().reverse().map((m) => { const l = inYear.filter((r) => r.month === m); return `<tr class="click${m === month ? " sel" : ""}" data-go="pemasukan/${m}">
           <td><b>${BULAN_PANJANG[Number(m.slice(5)) - 1]}</b></td><td class="num">${count(l) || "—"}</td>
           <td class="num">${total("IDR", l) ? money("IDR", total("IDR", l)) : "—"}</td><td class="num">${total("USD", l) ? money("USD", total("USD", l)) : "—"}</td></tr>`; }).join("")}
       </tbody></table></div>
@@ -928,6 +1001,11 @@
           <p class="faint" style="margin-bottom:0">Aturan ini diubah oleh pemilik.</p>
         </div>
 
+        <div class="card pad"><h2>Tampilan</h2>
+          <p class="muted" style="margin-top:0">Otomatis mengikuti setelan terang/gelap di HP atau laptop.</p>
+          ${themeSwitch()}
+        </div>
+
         <div class="card pad"><h2>Akun saya</h2>
           <p class="muted" style="margin-top:0">${esc(S.me.name)} · ${esc(session.user.email)}</p>
           <form id="pw">
@@ -985,13 +1063,20 @@
       ${q("Pengingat masa habis", `<p>Email dikirim otomatis setiap pagi. Buka menu <b>Pengingat</b> dan klik <b>Kirim WhatsApp</b> untuk setiap member di daftar <b>Perlu WhatsApp</b>. Pesan sudah terisi, tinggal tekan kirim di WhatsApp.</p>`)}
       ${q("Akun dipinjamkan atau dijual", `<p>Tanda-tandanya: di Riwayat login ada peringatan <b>dipakai di banyak PC</b>. Konfirmasi dulu ke member. Bila terbukti melanggar, klik <b>Blokir member ini</b> dan tulis alasannya.</p>`)}
       ${q("Laporan pemasukan", `<p>Menu <b>Pemasukan</b> menampilkan total per bulan. Klik bulannya untuk melihat rincian, lalu <b>Unduh bulan ini (Excel)</b>. File bisa dibuka langsung di Excel.</p>`)}
-      ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, foto layarnya (tekan <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
+      ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, ambil screenshot layarnya (di HP: tombol power + volume bawah; di laptop: <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
+      ${q("Pasang panel di layar utama HP", `<p>Buka panel di Chrome HP, ketuk menu <b>⋮</b> di kanan atas, lalu pilih <b>Tambahkan ke layar utama</b> (atau <b>Instal aplikasi</b>). Ikon D04 Admin muncul di layar HP dan terbuka seperti aplikasi.</p>`)}
+      ${q("Tema terang atau gelap", `<p>Ketuk ikon bulan/matahari di kanan atas, atau buka <b>Pengaturan → Tampilan</b>. Pilihan <b>Otomatis</b> mengikuti setelan HP.</p>`)}
     </div>`;
   };
 
   // ════════════════════════════════════════════════════════ klik global
   document.addEventListener("click", (e) => {
     const t = e.target;
+    if (t.closest("[data-theme-toggle]")) { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); return; }
+    const ts = t.closest("[data-theme-set]");
+    if (ts) { setTheme(ts.dataset.themeSet); return; }
+    if (t.closest("[data-more]")) { openMore(); return; }
+    if (t.closest("[data-logout]")) { closeSheet(); signOut(); return; }
     const goEl = t.closest("[data-go]");
     if (goEl) { e.preventDefault(); const [n, a] = goEl.dataset.go.split("/"); if (n === "member" && a) memberQuery = ""; go(n, a || ""); return; }
     const copyEl = t.closest("[data-copy]");
@@ -1009,7 +1094,7 @@
     const mem = t.closest("[data-member]");
     if (mem && mem.dataset.member && mem.dataset.member !== "null" && !t.closest("button, a, input")) { openMember(mem.dataset.member); }
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$(".modal-back")) closeDrawer(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$(".modal-back")) closeDrawer(); else if (e.key === "Escape") closeSheet(); });
 
   // ════════════════════════════════════════════════════════ masuk / keluar
   function signOut(message) {
@@ -1040,7 +1125,8 @@
       showLogin(e.message); return;
     }
     $("#login").hidden = true; $("#app").hidden = false;
-    $("#me-name").textContent = S.me.name; $("#me-email").textContent = session.user.email;
+    $$("[data-me-name]").forEach((el) => el.textContent = S.me.name);
+    $$("[data-me-email]").forEach((el) => el.textContent = session.user.email);
     loadDash().catch(() => {});
     route();
   }
@@ -1054,7 +1140,6 @@
     catch (err) { showLogin(err.message); }
     finally { btn.disabled = false; btn.textContent = "Masuk"; }
   });
-  $("#logout").onclick = () => signOut();
 
   // ════════════════════════════════════════════════════════ lupa / buat password
   // Link di email membawa admin kembali ke panel dengan sesi sementara (#...type=recovery),
@@ -1093,6 +1178,7 @@
   $("#pass-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target).entries());
+    if (f.password.length < 10) { showPassForm("Password minimal 10 karakter."); return; }
     if (f.password !== f.password2) { showPassForm("Kedua password tidak sama. Ketik ulang."); return; }
     const btn = e.target.querySelector("button");
     btn.disabled = true; btn.textContent = "Menyimpan…";
