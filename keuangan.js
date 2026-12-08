@@ -103,18 +103,21 @@
   };
 
   // ════════════════════════════════════════════════════════ grafik
-  // Kolom berpasangan (omset bersih vs pengeluaran) per bulan, dalam Rupiah gabungan.
-  // rows: [{label, sub, a, b}] · digambar ulang saat lebar berubah, supaya huruf tetap berukuran asli.
+  // Kolom berdampingan per bulan, dalam Rupiah gabungan. 2 seri (omset bersih vs pengeluaran) atau lebih
+  // (Membership, Toolkit, Pengeluaran). rows: [{label, sub, a, b}] atau [{label, sub, vals: [..]}], cls: kelas warna per seri.
+  // Digambar ulang saat lebar berubah, supaya huruf tetap berukuran asli.
   const resizer = "ResizeObserver" in window ? new ResizeObserver((es) => es.forEach((e) => e.target._draw && e.target._draw())) : null;
-  function columns(el, rows, names) {
+  function columns(el, rows0, names, cls = ["s1", "s2"]) {
+    const rows = rows0.map((r) => ({ ...r, vals: r.vals || [r.a, r.b] }));
+    const n = names.length;
     el._draw = () => {
       const W = Math.max(280, Math.floor(el.clientWidth)), H = 230, L = 46, R = 34, T = 22, B = 30;
-      const vals = rows.flatMap((r) => [r.a, r.b]);
+      const vals = rows.flatMap((r) => r.vals);
       const step = niceStep(Math.max(1, ...vals) / 4);
       const max = Math.max(step, Math.ceil(Math.max(1, ...vals) / step) * step);
       const y = (v) => T + (H - T - B) * (1 - Math.max(0, v) / max);
       const band = (W - L - R) / rows.length;
-      const bw = Math.max(4, Math.min(20, (band - 14) / 2));
+      const bw = Math.max(3, Math.min(n > 2 ? 16 : 20, (band - 14) / n));
       const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, k) => k * step);
       const bar = (x, v, cls) => {
         const yy = y(v), h = H - B - yy, r = Math.min(4, h);
@@ -122,16 +125,16 @@
         return `<path class="${cls}" d="M${x} ${H - B}V${yy + r}Q${x} ${yy} ${x + r} ${yy}H${x + bw - r}Q${x + bw} ${yy} ${x + bw} ${yy + r}V${H - B}Z"/>`;
       };
       const last = rows.length - 1;
-      el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(names.join(" dan "))} per bulan">
+      el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(names.join(", "))} per bulan">
         <g class="grid">${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>
           <text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${compact(t)}</text>`).join("")}</g>
         ${rows.map((r, i) => {
-          const cx = L + band * i + band / 2, x1 = cx - bw - 1, x2 = cx + 1;
-          const tip = `<b>${esc(r.sub || r.label)}</b><div class="row"><span><i class="s1"></i>${esc(names[0])}</span><strong>${esc(money("IDR", r.a))}</strong></div>
-            <div class="row"><span><i class="s2"></i>${esc(names[1])}</span><strong>${esc(money("IDR", r.b))}</strong></div>${r.note ? `<div class="faint" style="margin-top:4px">${esc(r.note)}</div>` : ""}`;
-          return `${bar(x1, r.a, "s1")}${bar(x2, r.b, "s2")}
-            ${i === last && r.a > 0 ? `<text class="val" x="${x1 + bw}" y="${y(r.a) - 6}" text-anchor="end">${compact(r.a)}</text>` : ""}
-            ${i === last && r.b > 0 ? `<text class="val" x="${x2}" y="${y(r.b) - 6}" text-anchor="start">${compact(r.b)}</text>` : ""}
+          const cx = L + band * i + band / 2, x0 = cx - (n * bw + (n - 1) * 2) / 2;
+          const tip = `<b>${esc(r.sub || r.label)}</b>${names.map((nm, k) => `<div class="row"><span><i class="${cls[k]}"></i>${esc(nm)}</span><strong>${esc(money("IDR", r.vals[k]))}</strong></div>`).join("")}
+            ${r.note ? `<div class="faint" style="margin-top:4px">${esc(r.note)}</div>` : ""}`;
+          return `${r.vals.map((v, k) => bar(x0 + k * (bw + 2), v, cls[k])).join("")}
+            ${i === last && n === 2 && r.vals[0] > 0 ? `<text class="val" x="${x0 + bw}" y="${y(r.vals[0]) - 6}" text-anchor="end">${compact(r.vals[0])}</text>` : ""}
+            ${i === last && n === 2 && r.vals[1] > 0 ? `<text class="val" x="${x0 + bw + 2}" y="${y(r.vals[1]) - 6}" text-anchor="start">${compact(r.vals[1])}</text>` : ""}
             <text x="${cx}" y="${H - 10}" text-anchor="middle">${esc(r.label)}</text>
             <rect class="hit" x="${L + band * i + 2}" y="${T - 10}" width="${band - 4}" height="${H - T - B + 10}" rx="6" data-tip="${esc(tip)}"/>`;
         }).join("")}
@@ -146,7 +149,19 @@
     const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
     return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
   }
-  const legend = (names) => `<div class="viz-legend"><span><i class="s1"></i>${esc(names[0])}</span><span><i class="s2"></i>${esc(names[1])}</span></div>`;
+  const legend = (names, cls = ["s1", "s2"]) => `<div class="viz-legend">${names.map((nm, k) => `<span><i class="${cls[k]}"></i>${esc(nm)}</span>`).join("")}</div>`;
+  // Omset bersih per lini dari rekap (r.lines). Hasil: { member: {IDR, USD, count}, toolkit: {...}, lain: {...} }.
+  const LINES = [["member", "Membership"], ["toolkit", "Toolkit"]];
+  const LINE_CLS = ["lm", "lt", "s2"];
+  function lineSums(lines) {
+    const out = { member: { IDR: 0, USD: 0, count: 0, orders: { IDR: 0, USD: 0 }, cut: { IDR: 0, USD: 0 } }, toolkit: { IDR: 0, USD: 0, count: 0, orders: { IDR: 0, USD: 0 }, cut: { IDR: 0, USD: 0 } } };
+    (lines || []).forEach((x) => {
+      const o = out[x.line] || (out[x.line] = { IDR: 0, USD: 0, count: 0, orders: { IDR: 0, USD: 0 }, cut: { IDR: 0, USD: 0 } });
+      o[x.currency] += num(x.net); o.count += num(x.order_count); o.orders[x.currency] += num(x.orders); o.cut[x.currency] += num(x.fee) + num(x.refund);
+    });
+    return out;
+  }
+  const mixLine = (o, rate) => num(o.IDR) + num(o.USD) * num(rate);
 
   // Batang mendatar: satu ukuran, nama dan angka di atas batang.
   const hbars = (items, cls = "") => {
@@ -185,9 +200,33 @@
     const r = num(b.rate || rate);
     const net = t ? num(t.net) : num(b.idr?.net) + num(b.usd?.net) * r;
     const exp = t ? num(t.expense) : num(b.idr?.expense) + num(b.usd?.expense) * r;
-    return { label: BULAN[Number(b.period.slice(5)) - 1], sub: pLabel(b.period), a: net, b: exp,
-      note: !t && (num(b.usd?.net) || num(b.usd?.expense)) && !r ? "Dolar belum dihitung (kurs kosong)" : b.closed ? "Rekap beku" : "Perkiraan, bulan belum ditutup" };
+    const ls = lineSums(b.lines);
+    const mem = mixLine(ls.member, r), tk = mixLine(ls.toolkit, r), other = net - mem - tk;
+    return { label: BULAN[Number(b.period.slice(5)) - 1], sub: pLabel(b.period), a: net, b: exp, vals: [mem, tk, exp],
+      note: [!t && (num(b.usd?.net) || num(b.usd?.expense)) && !r ? "Dolar belum dihitung (kurs kosong)" : b.closed ? "Rekap beku" : "Perkiraan, bulan belum ditutup",
+        Math.abs(other) >= 1 ? `Pemasukan lain ${money("IDR", other)}` : ""].filter(Boolean).join(" · ") };
   });
+  // Kartu omset bersih per lini (Ringkasan dan Rekap).
+  function lineCard(r, rate) {
+    const ls = lineSums(r.lines);
+    const tot = LINES.reduce((a, [k]) => a + Math.max(0, mixLine(ls[k], rate)), 0);
+    const cell = (o, c) => (num(o[c]) ? sm(c, o[c]) : `<span class="faint">${money(c, 0)}</span>`);
+    return `<div class="sum-wrap"><table class="sum"><thead><tr><th>Lini</th><th>Order</th><th>Nasional<small>IDR</small></th><th>Internasional<small>USD</small></th>${rate ? `<th>Gabungan<small>IDR</small></th>` : ""}</tr></thead><tbody>
+      ${LINES.map(([k, l]) => { const o = ls[k], share = tot ? Math.round(Math.max(0, mixLine(o, rate)) / tot * 100) : 0; return `<tr><td><span class="line-dot ${k === "member" ? "lm" : "lt"}"></span>${l}${rate && tot ? ` <small class="faint">${share}%</small>` : ""}</td>
+        <td>${o.count}</td><td>${cell(o, "IDR")}</td><td>${cell(o, "USD")}</td>${rate ? `<td><b>${sm("IDR", mixLine(o, rate))}</b></td>` : ""}</tr>`; }).join("")}
+      ${ls.lain && (num(ls.lain.IDR) || num(ls.lain.USD)) ? `<tr><td>Order tanpa produk</td><td>${ls.lain.count}</td><td>${cell(ls.lain, "IDR")}</td><td>${cell(ls.lain, "USD")}</td>${rate ? `<td>${sm("IDR", mixLine(ls.lain, rate))}</td>` : ""}</tr>` : ""}
+      </tbody></table></div>
+      <p class="foot-note">Omset bersih = order − potongan biaya − refund, ikut lini produknya. Pemasukan lain (sponsor dan sebagainya) tidak termasuk.</p>`;
+  }
+  function toolkitTable(list) {
+    if (!(list || []).length) return `<p class="muted" style="margin:0">Belum ada toolkit terjual.</p>`;
+    const rows = {};
+    list.forEach((x) => { const o = rows[x.product_code] || (rows[x.product_code] = { name: x.name || x.product_code, count: 0, IDR: 0, USD: 0 }); o.count += num(x.count); o[x.currency] += num(x.amount); });
+    return `<table class="sum"><thead><tr><th>Toolkit</th><th>Terjual</th><th>IDR</th><th>USD</th></tr></thead><tbody>
+      ${Object.values(rows).sort((a, b) => b.count - a.count).map((o) => `<tr><td>${esc(o.name)}</td><td>${o.count}</td><td>${money("IDR", o.IDR)}</td><td>${money("USD", o.USD)}</td></tr>`).join("")}</tbody></table>`;
+  }
+  const couponText = (list) => (list || []).length ? list.map((x) => `${x.count} kupon · potongan ${money(x.currency, x.discount)}`).join(" · ") : "";
+  const couponLine = (list) => couponText(list) ? `<div class="note mt" style="font-size:13.5px"><b>Diskon kupon:</b> ${couponText(list)}. Sudah termasuk di omset di atas (harga dibayar setelah kupon).</div>` : "";
 
   // ════════════════════════════════════════════════════════ Ringkasan
   async function viewRingkasan(p0) {
@@ -234,13 +273,14 @@
           <div class="fin-kpi"><span>Potongan &amp; refund</span><b>${t ? minus("IDR", num(t.fee) + num(t.refund)) : `${minus("IDR", num(r.idr.fee) + num(r.idr.refund))}<small>${minus("USD", num(r.usd.fee) + num(r.usd.refund))}</small>`}</b></div>
         </div>
       </section>
+      <section class="card pad" style="margin-bottom:14px"><div class="card-head"><h2>Omset bersih per lini</h2></div>${lineCard(r, t ? m.rate : null)}${couponLine(r.coupons)}</section>
       <div class="fin-grid">
         ${["IDR", "USD"].map((c) => curCard(c, r[c.toLowerCase()])).join("")}
       </div>
       <div class="fin-grid">
         <section class="card pad"><div class="card-head"><h2>6 bulan terakhir</h2><span class="spacer"></span><button class="btn ghost sm" data-go="keuangan/rekap/${p}">Rekap</button></div>
-          ${legend(["Omset bersih", "Pengeluaran"])}<div class="viz" id="trend"></div>
-          <div class="viz-note">Dalam Rupiah gabungan. Arahkan atau ketuk kolom untuk angka lengkap.</div></section>
+          ${legend(["Membership", "Toolkit", "Pengeluaran"], LINE_CLS)}<div class="viz" id="trend"></div>
+          <div class="viz-note">Omset bersih per lini dan pengeluaran, dalam Rupiah gabungan. Arahkan atau ketuk kolom untuk angka lengkap.</div></section>
         <div style="display:grid;gap:14px">
           <section class="card pad"><div class="card-head"><h2>Saldo akun</h2><span class="spacer"></span><button class="btn ghost sm" data-go="keuangan/rekonsiliasi/${p}">Rekonsiliasi</button></div>
             ${FIN.accounts.filter((a) => a.active).map(accRow).join("") || empty("Belum ada akun kas")}</section>
@@ -251,7 +291,7 @@
           </section>
         </div>
       </div>`;
-    columns($("#trend"), trendRows(trend, m.rate), ["Omset bersih", "Pengeluaran"]);
+    columns($("#trend"), trendRows(trend, m.rate), ["Membership", "Toolkit", "Pengeluaran"], LINE_CLS);
   }
 
   function curCard(c, x) {
@@ -798,11 +838,13 @@
       </section>
       <div class="fin-grid">
         <div class="fin-col">
+          <section class="card pad"><h2>Omset per lini</h2>${lineCard(r, t ? (r.rate || m.rate) : null)}${couponLine(r.coupons)}</section>
           <section class="card pad"><h2>Omset per produk</h2>${productBars(r.by_product, r.rate || m.rate)}</section>
           <section class="card pad"><h2>Pengeluaran per kategori</h2>${categoryBars(r.expense_categories, r.rate || m.rate, "s2")}</section>
         </div>
         <div class="fin-col">
           <section class="card pad"><h2>Jenis order</h2>${typeTable(r.by_type)}</section>
+          <section class="card pad"><h2>Toolkit per produk</h2>${toolkitTable(r.toolkits)}</section>
           ${r.income_categories.length ? `<section class="card pad"><h2>Pemasukan lain</h2>${categoryBars(r.income_categories, r.rate || m.rate)}</section>` : ""}
           <section class="card pad"><h2>Penyesuaian</h2>${adjList(r.adjustments)}</section>
         </div>
@@ -906,6 +948,7 @@
           ${shown.map((x) => { const tt = x.total && typeof x.total === "object" ? x.total : null; return `<tr><td>${pLabel(x.period, true)}${x.closed ? "" : ` <small class="faint">sementara</small>`}</td>
             <td>${tt ? money("IDR", tt.net) : "—"}</td><td class="minus">${tt ? minus("IDR", tt.expense) : "—"}</td><td${tt && num(tt.profit) < 0 ? ' class="neg"' : ""}>${tt ? sm("IDR", tt.profit) : "—"}</td>
             <td>${x.rate ? Number(x.rate).toLocaleString("id-ID") : "—"}</td></tr>`; }).join("")}</tbody></table></div></section>
+        <section class="card pad wide"><h2>Omset per lini</h2>${lineCard(r, null)}${couponLine(r.coupons)}<h2 class="mt">Toolkit per produk</h2>${toolkitTable(r.toolkits)}</section>
         <section class="card pad"><h2>Omset per produk</h2>${productBars(r.by_product, rate)}</section>
         <section class="card pad"><h2>Member sepanjang tahun</h2><div class="stat-tiles">
           <div><span>Langganan baru</span><b>${r.members.new}</b></div><div><span>Perpanjangan</span><b>${r.members.renewal}</b></div>
@@ -1087,6 +1130,12 @@
       ["Ringkasan", "Nasional (IDR)", "Internasional (USD)", "Total gabungan (IDR)"],
       ...SUM_ROWS.map(([k, l]) => [l, csvNum("IDR", r.idr[k]), csvNum("USD", r.usd[k]), t ? csvNum("IDR", t[k]) : ""]),
       ["Jumlah order", r.idr.order_count, r.usd.order_count, t ? t.order_count : ""], [],
+      ["Omset bersih per lini", "Order", "Nasional (IDR)", "Internasional (USD)"],
+      ...Object.entries(lineSums(r.lines)).filter(([k, o]) => k !== "lain" || num(o.IDR) || num(o.USD))
+        .map(([k, o]) => [k === "member" ? "Membership" : k === "toolkit" ? "Toolkit" : "Order tanpa produk", o.count, csvNum("IDR", o.IDR), csvNum("USD", o.USD)]),
+      ...(r.toolkits || []).length ? [[], ["Toolkit per produk", "Mata uang", "Terjual", "Jumlah"], ...r.toolkits.map((x) => [x.name, x.currency, x.count, csvNum(x.currency, x.amount)])] : [],
+      ...(r.coupons || []).length ? [[], ["Diskon kupon", "Mata uang", "Kupon", "Potongan"], ...r.coupons.map((x) => ["Kupon dipakai", x.currency, x.count, csvNum(x.currency, x.discount)])] : [],
+      [],
       ["Saldo per akun", "Mata uang", "Saldo awal", "Masuk", "Keluar", "Saldo akhir", "Saldo nyata"],
       ...r.accounts.filter((a) => a.closing != null).map((a) => [a.name, a.currency, csvNum(a.currency, a.opening), csvNum(a.currency, a.inflow), csvNum(a.currency, a.outflow), csvNum(a.currency, a.closing), csvNum(a.currency, a.statement)])];
   }
@@ -1182,7 +1231,13 @@
   const docList = (list, cols) => list.length ? `<table><thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join("")}</tr></thead><tbody>
       ${list.map((x) => `<tr>${cols.map((c) => `<td>${c[1](x)}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<p class="muted">Tidak ada.</p>`;
   const docCommon = (r) => `
+    <h2>Omset bersih per lini</h2>${docList(Object.entries(lineSums(r.lines)).filter(([k, o]) => k !== "lain" || num(o.IDR) || num(o.USD)),
+      [["Lini", ([k]) => (k === "member" ? "Membership" : k === "toolkit" ? "Toolkit" : "Order tanpa produk")], ["Order", ([, o]) => o.count],
+       ["Nasional (IDR)", ([, o]) => sm("IDR", o.IDR)], ["Internasional (USD)", ([, o]) => sm("USD", o.USD)]])}
+    ${couponText(r.coupons) ? `<p class="muted">Diskon kupon: ${couponText(r.coupons)}.</p>` : ""}
     <div class="grid">
+      <div><h2>Toolkit per produk</h2>${docList(r.toolkits || [], [["Toolkit", (x) => esc(x.name)], ["Terjual", (x) => x.count], ["Jumlah", (x) => money(x.currency, x.amount)]])}</div>
+      <div></div>
       <div><h2>Omset per produk</h2>${docList(r.by_product, [["Produk", (x) => esc(x.name)], ["Order", (x) => x.count], ["Jumlah", (x) => money(x.currency, x.amount)]])}</div>
       <div><h2>Jenis order</h2>${docList(r.by_type, [["Jenis", (x) => TYPE_LABEL[x.order_type] || x.order_type], ["Order", (x) => x.count], ["Jumlah", (x) => money(x.currency, x.amount)]])}</div>
       <div><h2>Pengeluaran per kategori</h2>${docList(r.expense_categories, [["Kategori", (x) => esc(x.name)], ["Transaksi", (x) => x.count], ["Jumlah", (x) => money(x.currency, x.amount)]])}</div>

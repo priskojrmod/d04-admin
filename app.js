@@ -310,7 +310,7 @@
   const LOGIN_RESULT = {
     ok: ["Berhasil masuk", "ok"], other_device: ["Ditolak: dipakai di PC lain", "warn"], expired: ["Ditolak: langganan habis", "danger"],
     no_access: ["Ditolak: belum punya akses", "danger"], no_license: ["Ditolak: belum punya akses", "danger"], banned: ["Ditolak: diblokir", "danger"],
-    revoked: ["Ditolak: akses dicabut", "danger"], version_disabled: ["Ditolak: versi launcher lama", "warn"],
+    revoked: ["Ditolak: akses dicabut", "danger"], version_disabled: ["Ditolak: versi aplikasi lama", "warn"],
     bad_proof: ["Ditolak: launcher tidak resmi", "danger"], plain_refused: ["Ditolak: launcher tidak resmi", "danger"],
   };
   const empty = (title, text = "") => `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;
@@ -477,12 +477,12 @@ Please reply to this chat with a photo or screenshot of your payment. Thank you!
     pengingat_sebelum: { label: "Pengingat: akan habis", use: "Pengingat → Kirim WhatsApp (sebelum habis)",
       vars: ["nama", "produk", "berlaku_sampai", "sisa_hari", "link_order"],
       member: {
-        id: `Halo {nama}, langganan {produk} kamu berakhir pada {berlaku_sampai} (sisa {sisa_hari} hari). Perpanjang sekarang dengan setengah harga. Perpanjangan sebelum habis langsung disambung, jadi sisa hari kamu tidak hilang.
+        id: `Halo {nama}, langganan {produk} kamu berakhir pada {berlaku_sampai} (sisa {sisa_hari} hari). Perpanjang sebelum habis supaya langsung disambung dan sisa hari kamu tidak hilang.
 
 Order perpanjangan: {link_order}
 
 Terima kasih!`,
-        en: `Hi {nama}, your {produk} subscription ends on {berlaku_sampai} ({sisa_hari} days left). Renew now at half price. Renewing early keeps your remaining days.
+        en: `Hi {nama}, your {produk} subscription ends on {berlaku_sampai} ({sisa_hari} days left). Renew before it ends so your new period continues and you keep your remaining days.
 
 Renewal order: {link_order}
 
@@ -497,12 +497,12 @@ Thank you!` } },
     pengingat_hari_ini: { label: "Pengingat: hari terakhir", use: "Pengingat → Kirim WhatsApp (hari terakhir)",
       vars: ["nama", "produk", "berlaku_sampai", "link_order"],
       member: {
-        id: `Halo {nama}, hari ini hari terakhir langganan {produk} kamu ({berlaku_sampai}). Perpanjang sekarang dengan setengah harga. Perpanjangan sebelum habis langsung disambung, jadi sisa hari kamu tidak hilang.
+        id: `Halo {nama}, hari ini hari terakhir langganan {produk} kamu ({berlaku_sampai}). Perpanjang hari ini supaya langsung disambung dan sisa hari kamu tidak hilang.
 
 Order perpanjangan: {link_order}
 
 Terima kasih!`,
-        en: `Hi {nama}, today is the last day of your {produk} subscription ({berlaku_sampai}). Renew now at half price.
+        en: `Hi {nama}, today is the last day of your {produk} subscription ({berlaku_sampai}). Renew today so your new period continues without a gap.
 
 Renewal order: {link_order}
 
@@ -517,12 +517,12 @@ Thank you!` } },
     pengingat_habis: { label: "Pengingat: sudah habis", use: "Pengingat → Kirim WhatsApp (sesudah habis)",
       vars: ["nama", "produk", "berlaku_sampai", "batas_perpanjang", "link_order"],
       member: {
-        id: `Halo {nama}, langganan {produk} kamu sudah berakhir pada {berlaku_sampai}. Perpanjangan setengah harga masih berlaku sampai {batas_perpanjang}.
+        id: `Halo {nama}, langganan {produk} kamu sudah berakhir pada {berlaku_sampai}. Kamu masih bisa memperpanjang dan masa aktifnya disambung dari tanggal habis sampai {batas_perpanjang}.
 
 Order perpanjangan: {link_order}
 
 Terima kasih!`,
-        en: `Hi {nama}, your {produk} subscription ended on {berlaku_sampai}. Half-price renewal is still available until {batas_perpanjang}.
+        en: `Hi {nama}, your {produk} subscription ended on {berlaku_sampai}. You can still renew and continue from your end date until {batas_perpanjang}.
 
 Renewal order: {link_order}
 
@@ -534,6 +534,48 @@ Terima kasih!`,
         en: `Hi {nama}, your {produk} access ended on {berlaku_sampai}. Reply to this message if you would like to renew.
 
 Thank you!` } },
+    info_kupon: { label: "Info kupon", use: "Pengingat → Kupon, dan detail member (kupon masih berlaku)",
+      vars: ["nama", "kode_kupon", "diskon", "harga_kupon", "kupon_sampai", "link_order"],
+      id: `Halo {nama}, kamu punya kupon perpanjangan *diskon {diskon}* untuk Dzerofour Patch: *{kode_kupon}*
+Harga dengan kupon: *{harga_kupon}*
+Berlaku sampai {kupon_sampai}.
+
+Cara pakai: isi Form Membership seperti biasa, lalu ketik kodenya di kolom *Kode kupon*: {link_order}
+Kupon hanya berlaku untuk email kamu dan sekali pakai. Masa aktif baru disambung dari tanggal habis sekarang.
+
+Terima kasih!`,
+      en: `Hi {nama}, you have a *{diskon} off* renewal coupon for Dzerofour Patch: *{kode_kupon}*
+Price with the coupon: *{harga_kupon}*
+Valid until {kupon_sampai}.
+
+How to use it: fill in the Membership form as usual and enter the code in the *Coupon code* field: {link_order}
+The coupon only works for your email, once. Your new period continues from your current end date.
+
+Thank you!` },
+    kupon_berakhir: { label: "Kupon sudah berakhir", use: "Pengingat → Kupon → Kabari lewat WhatsApp (kupon berakhir)",
+      vars: ["nama", "kode_kupon", "kupon_sampai", "link_order"],
+      id: `Halo {nama}, kupon perpanjangan {kode_kupon} kamu sudah berakhir pada {kupon_sampai}. Kamu tetap bisa memperpanjang dengan harga normal, dan perpanjangan sebelum habis langsung disambung.
+
+Order perpanjangan: {link_order}
+
+Terima kasih!`,
+      en: `Hi {nama}, your renewal coupon {kode_kupon} expired on {kupon_sampai}. You can still renew at the regular price, and renewing early keeps your remaining days.
+
+Renewal order: {link_order}
+
+Thank you!` },
+    kirim_sertifikat: { label: "Kirim sertifikat", use: "Tester Team → Sertifikat → Kirim lewat WhatsApp",
+      vars: ["nama", "role", "kode_sertifikat", "link_sertifikat"],
+      id: `Halo {nama}! Ini sertifikat resmi kamu sebagai *{role}* di Dzerofour Tester Team.
+Kode sertifikat: *{kode_sertifikat}*
+Cek keaslian: {link_sertifikat}
+
+Terima kasih sudah membantu menguji dan menyempurnakan Dzerofour Patch!`,
+      en: `Hi {nama}! Here is your official certificate as *{role}* of the Dzerofour Tester Team.
+Certificate ID: *{kode_sertifikat}*
+Verify: {link_sertifikat}
+
+Thank you for helping test and shape Dzerofour Patch!` },
     juara: { label: "Ucapan juara teraktif", use: "Membership → Juara teraktif → Ucapkan selamat",
       vars: ["nama", "peringkat", "periode", "hari_aktif"],
       id: `Halo {nama}! Selamat, kamu jadi Juara {peringkat} member paling aktif Dzerofour {periode} dengan {hari_aktif} hari aktif. Terima kasih sudah setia memakai Dzerofour Patch!`,
@@ -572,9 +614,10 @@ Thank you for helping make Dzerofour better!` },
     masa_berlaku: "lama akses produk", link_order: "link form order produk", link_info: "website informasi", link_unduh: "link unduh produk",
     email: "email login", password: "password baru", berlaku_sampai: "tanggal berakhir", daftar_toolkit: "baris Toolkit: …",
     daftar_unduh: "baris Unduh …: link (satu per produk)", kode_order: "nomor order", sisa_hari: "sisa hari",
-    batas_perpanjang: "batas harga perpanjangan", peringkat: "peringkat juara", periode: "periode juara", hari_aktif: "jumlah hari aktif",
+    batas_perpanjang: "batas perpanjangan disambung", peringkat: "peringkat juara", periode: "periode juara", hari_aktif: "jumlah hari aktif",
     link_paket: "link paket ZIP laporan", link_form_laporan: "link Form Lapor Bug", kode_laporan: "kode laporan", judul_laporan: "judul laporan",
-    catatan: "catatan perbaikan",
+    catatan: "catatan perbaikan", kode_kupon: "kode kupon pribadi", diskon: "persen diskon kupon", harga_kupon: "harga setelah kupon",
+    kupon_sampai: "batas berlaku kupon", role: "role di Tester Team", kode_sertifikat: "kode sertifikat", link_sertifikat: "link cek keaslian sertifikat",
   };
   // Bahasa pesan: Internasional → English, selain itu Indonesia.
   const langOf = (region) => (region === "internasional" || region === "USD" ? "en" : "id");
@@ -932,6 +975,9 @@ Thank you for helping make Dzerofour better!` },
     if (d.accounts_unsent_member) todo.push([`Kirim data login ke <b>${d.accounts_unsent_member}</b> member`, "member/belum-kirim", "Buka Membership"]);
     if (d.accounts_unsent_client) todo.push([`Kirim data login ke <b>${d.accounts_unsent_client}</b> klien toolkit`, "toolkit/semua/belum-kirim", "Buka Toolkit"]);
     if (d.reminders_wa) todo.push([`Kirim <b>${d.reminders_wa}</b> pengingat lewat WhatsApp`, "pengingat", "Buka Pengingat"]);
+    const cb = await db.rpc("coupon_brief").catch(() => null);
+    if (cb?.expired_due) todo.push([`Kupon berakhir: kirim pemberitahuan ke <b>${cb.expired_due}</b> member`, "pengingat/kupon", "Buka Kupon"]);
+    if (cb?.candidates) todo.push([`Kirim kupon ke <b>${cb.candidates}</b> member yang memenuhi syarat`, "pengingat/kupon", "Buka Kupon"]);
     if (d.reports_new) todo.push([`Periksa <b>${d.reports_new}</b> laporan bug baru`, "laporan", "Buka Laporan"]);
     if (d.fin_unclosed) todo.push([`Tutup bulan <b>${BULAN_PANJANG[Number(d.fin_unclosed.slice(5)) - 1]} ${d.fin_unclosed.slice(0, 4)}</b> di Keuangan`, `keuangan/rekap/${d.fin_unclosed}`, "Buka Rekap"]);
     if (d.fin_recurring_due) todo.push([`Catat <b>${d.fin_recurring_due}</b> pengeluaran rutin yang jatuh tempo`, "keuangan", "Buka Keuangan"]);
@@ -1233,7 +1279,12 @@ Thank you for helping make Dzerofour better!` },
         ${dupes ? dupeBox(o, dupes, urls) : ""}
       </div>
       <div class="decide">
+        ${o.coupon_code ? `<div class="price-line"><span class="muted">Sebelum kupon</span><span class="v faint"><s>${money(o.currency, o.price_before_coupon)}</s></span></div>` : ""}
         <div class="price-line"><span class="muted">Harga daftar</span><span class="v">${money(o.currency, o.list_price)}</span></div>
+        ${o.coupon_code ? `<div class="note ok mb coupon-on">Kupon <b class="mono">${esc(o.coupon_code)}</b> (diskon ${esc(o.coupon_percent)}%) sudah dipasang.
+            <button type="button" class="btn ghost sm" data-coupon-off="${o.id}">Lepas kupon</button></div>`
+          : o.coupon_hint ? `<div class="note info mb">Member ini punya kupon <b class="mono">${esc(o.coupon_hint)}</b> yang masih berlaku, tetapi tidak diisi di form.
+            <button type="button" class="btn sm" data-coupon-on="${o.id}" data-code="${esc(o.coupon_hint)}">Pasang kupon</button></div>` : ""}
         ${free ? `<div class="note ok mb">Gratis: member lama yang memenuhi syarat daftar ulang.</div>` : ""}
         <label class="field"><span>Harga yang dibayar</span>
           <div class="money-input"><span>${o.currency === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="price" data-ref="${esc(Number(o.list_price))}" value="${esc(Number(o.list_price))}"></div>
@@ -1314,6 +1365,21 @@ Thank you for helping make Dzerofour better!` },
     if (current.name === "order") rerender();
   }
 
+  // Pasang (code) atau lepas (null) kupon pada order yang masih menunggu. Harga daftar dihitung ulang di server.
+  async function setOrderCoupon(id, code, btn) {
+    const r = await modal({
+      title: code ? "Pasang kupon?" : "Lepas kupon?",
+      body: code ? `<p>Kupon <b class="mono">${esc(code)}</b> dipasang ke order ini, jadi harga daftarnya dipotong. Kupon terpakai saat order disetujui.</p>`
+        : `<p>Harga daftar kembali ke harga penuh. Kuponnya bisa dipakai lagi selama masih berlaku.</p>`,
+      buttons: [{ label: "Batal", value: null }, { label: code ? "Pasang kupon" : "Lepas kupon", value: true, cls: code ? "primary" : "danger" }],
+    });
+    if (!r) return;
+    if (!await busy(btn, () => db.rpc("order_set_coupon", { p_order: id, p_code: code }))) return;
+    toast(code ? "Kupon dipasang." : "Kupon dilepas.");
+    changed();
+    rerender();
+  }
+
   async function rejectOrder(id, btn) {
     const reasons = ["Bukti pembayaran tidak valid", "Pembayaran belum diterima", "Order ganda", "Pembeli membatalkan"];
     const r = await modal({
@@ -1340,6 +1406,8 @@ Thank you for helping make Dzerofour better!` },
   const IDLE_DAYS = 14;
   const MANY_PC = 3;
   // Filter status. Yang bertanda `true` selalu tampil walau 0; sisanya hanya tampil bila ada isinya.
+  // Member dengan kupon yang masih berlaku (atau sedang dipakai order menunggu), diisi saat halaman Membership dibuka.
+  let couponMap = {};
   const MEMBER_FILTERS = [
     ["semua", "Semua", () => true, true],
     ["aktif", "Aktif", (m) => m.status === "aktif" || m.status === "segera", true],
@@ -1350,6 +1418,7 @@ Thank you for helping make Dzerofour better!` },
     ["belum-kirim", "Belum kirim akun", (m) => m.has_access && !m.banned && !m.account_sent_at],
     ["banyak-pc", "Banyak PC", (m) => Number(m.devices_30d) > MANY_PC],
     ["juga-klien", "Juga klien toolkit", (m) => m.is_client],
+    ["kupon", "Punya kupon", (m) => !!couponMap[m.id]],
     ["tim", "Tester Team", (m) => m.is_team],
     ["blokir", "Diblokir", (m) => m.banned],
   ];
@@ -1380,7 +1449,9 @@ Thank you for helping make Dzerofour better!` },
   pages.member = async (filter = "semua") => {
     if (filter === "juara") return memberChampions();
     // Menu Membership: member, Tester Team, dan yang pernah berlangganan. Klien yang hanya membeli toolkit ada di menu Toolkit.
-    const list = (await loadMembers(true)).filter((m) => !clientOnly(m));
+    const [all, coupons] = await Promise.all([loadMembers(true), db.get("coupon_list", "select=customer_id,state&state=in.(berlaku,dipesan)").catch(() => [])]);
+    couponMap = Object.fromEntries(coupons.map((c) => [c.customer_id, c.state]));
+    const list = all.filter((m) => !clientOnly(m));
     const f = MEMBER_FILTERS.find((x) => x[0] === filter) || MEMBER_FILTERS[0];
     const reg = REGIONS.find((x) => x[0] === memberRegion) || REGIONS[0];
     const inRegion = list.filter(reg[2]);
@@ -1407,6 +1478,7 @@ Thank you for helping make Dzerofour better!` },
       </div>
       <div class="tabs">${MEMBER_FILTERS.map(([k, l, fn, always]) => { const n = inRegion.filter(fn).length;
         return always || n || k === f[0] ? `<button class="tab${k === f[0] ? " active" : ""}" data-go="member/${k}">${l}<span class="n">${n}</span></button>` : ""; }).join("")}</div>
+      ${f[0] === "kupon" ? `<div class="note mb">Member yang punya kupon pribadi yang masih berlaku. Ingatkan lewat WhatsApp (template Info kupon) di detail member atau Pengingat → Kupon.</div>` : ""}
       ${f[0] === "jarang" ? `<div class="note mb">Masih punya akses tapi tidak membuka launcher ${IDLE_DAYS} hari atau lebih. Sapa lewat WhatsApp, tanyakan apakah ada kendala.</div>` : ""}
       ${f[0] === "belum-login" ? `<div class="note mb">Data login sudah dikirim, tapi belum pernah berhasil masuk ke launcher. Pastikan pesannya sampai dan cara masuknya dipahami.</div>` : ""}
       ${f[0] === "banyak-pc" ? `<div class="note warn mb">Berhasil masuk dari lebih dari ${MANY_PC} PC berbeda dalam 30 hari. Mungkin akunnya dipinjamkan atau dijual. Buka detailnya untuk melihat riwayat login.</div>` : ""}
@@ -1628,8 +1700,12 @@ Thank you for helping make Dzerofour better!` },
   }
 
   async function drawMember(dr, id) {
-    const d = await db.rpc("customer_detail", { p_customer: id });
+    const [d, coupons] = await Promise.all([db.rpc("customer_detail", { p_customer: id }),
+      db.get("coupon_list", `customer_id=eq.${id}&order=id.desc`).catch(() => [])]);
     const m = d.customer;
+    // Login aplikasi toolkit (toolkit-activate) dicatat terpisah dari login launcher.
+    const uid = m.has_account ? (await db.get("customers", `id=eq.${id}&select=user_id`).catch(() => []))[0]?.user_id : null;
+    const tkLogins = uid ? await db.get("toolkit_login_log", `user_id=eq.${uid}&order=at.desc&limit=10`).catch(() => []) : [];
     const periods = d.periods || [];
     const memberPeriods = periods.filter((p) => (p.product_kind || productKind(p.product_code)) === "member");
     const toolkitPeriods = periods.filter((p) => (p.product_kind || productKind(p.product_code)) === "toolkit");
@@ -1650,9 +1726,16 @@ Thank you for helping make Dzerofour better!` },
         <td>${esc(SOURCE[p.source] || p.source)}${p.order_code ? `<div class="cell-sub mono">${esc(p.order_code)}</div>` : ""}</td>
         <td class="right">${p.revoked_at ? "" : `<button class="btn ghost sm" data-revoke="${p.id}">Cabut</button>`}</td></tr>`; }).join("")}
       </tbody></table></div>` : "";
+    const couponRows = coupons.map((c) => `<div class="tk-item"><div><span class="mono"><b>${esc(c.code)}</b></span> ${couponBadge(c)}</div>
+        <div class="cell-sub">${esc(c.campaign_name)} · diskon ${esc(c.percent)}%${c.state === "belum-dikirim" ? " · belum dikirim"
+          : c.used_order_code ? ` · dipakai di order <span class="mono">${esc(c.used_order_code)}</span>`
+          : c.pending_order_code ? ` · dipakai order menunggu <span class="mono">${esc(c.pending_order_code)}</span>`
+          : c.valid_until ? ` · ${c.state === "berakhir" ? "berakhir" : "berlaku sampai"} ${fmtDateTime(c.valid_until)}` : ""}${c.note ? `<br>${esc(c.note)}` : ""}</div>
+        ${c.state === "berlaku" && m.whatsapp ? `<button class="btn wa sm mt" data-coupon-wa-m="${c.id}">Info kupon lewat WhatsApp</button>` : ""}</div>`).join("");
     const memberCard = `<div class="card pad"><h3 class="line-head lm">Membership</h3>${main}
           <div class="mt"><button class="btn sm" data-grant="member">${client ? "Beri akses Exclusive Member" : "Tambah masa aktif"}</button></div>
           ${periodTable(memberPeriods)}
+          ${client ? "" : `<h4 class="mt" style="margin-bottom:6px">Kupon</h4>${couponRows || `<p class="muted" style="margin:0">Belum ada kupon.</p>`}`}
         </div>`;
     const toolkitCard = `<div class="card pad"><h3 class="line-head lt">Toolkit</h3>
           ${kits.length ? `<div class="tk-own">${kits.map((t) => `<div class="tk-item"><div><b>${esc(t.product_name)}</b> ${tkStatusBadge(t)}</div>
@@ -1677,10 +1760,10 @@ Thank you for helping make Dzerofour better!` },
             : m.banned ? `<p class="muted" style="margin:0">Diblokir.</p>`
             : `<p style="margin:0 0 10px">${m.account_sent_at ? `Terakhir dikirim lewat <b>${m.account_sent_via === "email" ? "Email" : "WhatsApp"}</b>, ${fmtDateTime(m.account_sent_at)}.` : `<span class="badge warn">Belum dikirim</span>`}</p>
               ${m.whatsapp ? linkNote(m) : ""}
-              <div class="flex">${client ? "" : `<button class="btn primary" data-send="email">${m.account_sent_at ? "Kirim ulang lewat Email" : "Kirim lewat Email"}</button>`}
+              <div class="flex"><button class="btn primary" data-send="email">${m.account_sent_at ? "Kirim ulang lewat Email" : "Kirim lewat Email"}</button>
               ${m.whatsapp ? `<button class="btn wa" data-send="whatsapp">${m.account_sent_at ? "Kirim ulang lewat WhatsApp" : "Kirim lewat WhatsApp"}</button>` : ""}</div>
               ${client && !m.whatsapp ? `<p class="muted">Nomor WhatsApp belum diisi. Isi dulu di Data &amp; kontak.</p>` : ""}
-              <p class="help">Setiap pengiriman membuat password baru. Password lama otomatis tidak berlaku.${client ? " Email data login untuk klien toolkit menyusul; untuk sekarang kirim lewat WhatsApp." : ""}</p>`}
+              <p class="help">Setiap pengiriman membuat password baru. Password lama otomatis tidak berlaku.${client ? " Email untuk klien toolkit berisi link unduh setiap toolkit yang dimiliki." : ""}</p>`}
         </div>
 
         <div class="card pad"><h3>Data &amp; kontak</h3>
@@ -1698,6 +1781,8 @@ Thank you for helping make Dzerofour better!` },
           ${(d.logins || []).length ? `<table class="list"><tbody>${d.logins.map((l) => { const [t, c] = LOGIN_RESULT[l.result] || [l.result, ""]; return `<tr>
             <td class="nowrap">${fmtDateTime(l.at)}</td><td><span class="badge ${c}">${esc(t)}</span></td><td class="cell-sub mono">PC ${esc(l.device)}</td></tr>`; }).join("")}</tbody></table>`
             : `<p class="muted" style="margin:0">Belum pernah masuk ke Dzerofour Launcher.</p>`}
+          ${tkLogins.length ? `<h4 class="mt" style="margin-bottom:6px">Aplikasi toolkit</h4><table class="list"><tbody>${tkLogins.map((l) => { const [t, c] = LOGIN_RESULT[l.result] || [l.result, ""]; return `<tr>
+            <td class="nowrap">${fmtDateTime(l.at)}</td><td>${esc(productName(l.product_code))} <span class="cell-sub">v${esc(l.version)}</span></td><td><span class="badge ${c}">${esc(t)}</span></td><td class="cell-sub mono">PC ${esc(String(l.device).slice(0, 8))}</td></tr>`; }).join("")}</tbody></table>` : ""}
         </div>
 
         ${(d.orders || []).length ? `<div class="card pad"><h3>Order</h3><div class="table-wrap"><table class="list"><tbody>${d.orders.map((o) => `<tr>
@@ -1724,6 +1809,10 @@ Thank you for helping make Dzerofour better!` },
       </div>`;
 
     $$("[data-close]", dr).forEach((b) => b.onclick = closeDrawer);
+    $$("[data-coupon-wa-m]", dr).forEach((b) => b.onclick = () => {
+      const c = coupons.find((x) => x.id === Number(b.dataset.couponWaM));
+      openWa(m.whatsapp, couponWaText({ ...c, whatsapp: m.whatsapp }, "info_kupon"));
+    });
     $$("[data-send]", dr).forEach((b) => b.onclick = async () => {
       if (m.account_sent_at && !(await confirmBox("Kirim ulang data login?", "Password baru akan dibuat. Password yang lama tidak bisa dipakai lagi.", "Kirim ulang"))) return;
       if (await sendAccount(m.id, b.dataset.send, b)) drawMember(dr, id);
@@ -1864,6 +1953,7 @@ Thank you for helping make Dzerofour better!` },
 
   // ── Pengingat ───────────────────────────────────────────
   pages.pengingat = async (tab = "perlu") => {
+    if (tab === "kupon") return couponPage();
     const all = await db.get("reminder_status", "order=days_left.asc,name.asc");
     const need = all.filter((r) => r.due_kind !== null && !r.whatsapp_sent);
     const rows = tab === "semua" ? all : need;
@@ -1871,7 +1961,8 @@ Thank you for helping make Dzerofour better!` },
       <div class="note mb">Email pengingat dikirim <b>otomatis setiap pagi pukul 08.00</b>: 30 hari, 7 hari, dan 1 hari sebelum habis, lalu saat habis.
         Kirim juga lewat WhatsApp supaya lebih pasti terbaca. Pesan sudah terisi otomatis.</div>
       <div class="tabs"><button class="tab${tab !== "semua" ? " active" : ""}" data-go="pengingat/perlu">Perlu WhatsApp<span class="n">${need.length}</span></button>
-        <button class="tab${tab === "semua" ? " active" : ""}" data-go="pengingat/semua">Semua (±30 hari)<span class="n">${all.length}</span></button></div>
+        <button class="tab${tab === "semua" ? " active" : ""}" data-go="pengingat/semua">Semua (±30 hari)<span class="n">${all.length}</span></button>
+        <button class="tab" data-go="pengingat/kupon">Kupon</button></div>
       <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr><th>Nama</th><th>Produk</th><th>Berakhir</th><th>Email otomatis</th><th>WhatsApp</th></tr></thead><tbody>
         ${rows.map((r, i) => `<tr>
           <td class="click" data-member="${r.customer_id}"><div class="cell-main">${esc(r.name || "—")}</div><div class="cell-sub">${esc(r.email)}</div></td>
@@ -1889,12 +1980,141 @@ Thank you for helping make Dzerofour better!` },
     });
   };
 
+  // ── Kupon (Pengingat → Kupon) ────────────────────────────
+  const COUPON_STATE = { "belum-dikirim": ["Belum dikirim", ""], berlaku: ["Berlaku", "ok"], dipesan: ["Dipakai order menunggu", "info"],
+    dipakai: ["Dipakai", "info"], berakhir: ["Berakhir", "warn"] };
+  const couponBadge = (c) => { const [l, k] = COUPON_STATE[c.state] || [c.state, ""]; return `<span class="badge ${k}">${esc(l)}</span>`; };
+  // Isian template Info kupon / Kupon sudah berakhir untuk satu kupon.
+  function couponWaText(c, key) {
+    const lang = langOf(regionOfCustomer(c.customer_id));
+    const p = S.products.find((x) => x.code === c.product_code) || {};
+    const cut = (cur, v) => Math.round(Number(v) * (100 - c.percent)) / 100;
+    return tpl(key, {
+      nama: c.name || "", kode_kupon: c.code, diskon: `${c.percent}%`,
+      harga_kupon: lang === "en" ? money("USD", cut("USD", p.price_usd)) : money("IDR", Math.round(Number(p.price_idr) * (100 - c.percent) / 100)),
+      kupon_sampai: c.valid_until ? (lang === "en" ? new Date(c.valid_until).toLocaleString("en-GB", { timeZone: TZ, day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " WIB" : fmtDateTime(c.valid_until) + " WIB") : "",
+      link_order: formUrl(p),
+    }, lang, c.product_code);
+  }
+  async function couponPage() {
+    const [camps, list] = await Promise.all([db.rpc("coupon_overview"), db.get("coupon_list", "order=valid_until.asc.nullslast,name.asc")]);
+    const owner = S.me?.role === "owner";
+    const card = (k) => {
+      const rows = list.filter((c) => c.campaign_id === k.id && c.state !== "belum-dikirim");
+      const n = k.counts || {};
+      return `<div class="card pad mb coupon-camp">
+        <div class="flex"><h2 style="margin:0">${esc(k.name)}</h2><span class="badge ${k.active ? "ok" : ""}">${k.active ? "Aktif" : "Selesai"}</span>
+          <span class="spacer"></span>${owner ? `<button class="btn sm ghost" data-camp-edit="${k.id}">Ubah</button>` : ""}</div>
+        <p class="muted" style="margin:6px 0 10px">Diskon <b>${k.percent}%</b> untuk ${esc(k.product_name)} · berlaku <b>${k.valid_days} hari</b> sejak email dikirim ·
+          penerima: member aktif dengan sisa masa ≥ <b>${k.min_days_left} hari</b> saat dikirim (bukan Tester Team, tidak diblokir, tidak tanpa batas).</p>
+        <div class="chips">${[["Terkirim", n.sent], ["Berlaku", n.valid], ["Dipakai order menunggu", n.held], ["Dipakai", n.used], ["Berakhir", n.expired]]
+          .map(([l, v]) => `<span class="chip-stat">${l} <b>${Number(v) || 0}</b></span>`).join("")}</div>
+        ${k.active && k.candidates.length ? `<div class="note mt flex"><span class="grow"><b>${k.candidates.length} member</b> memenuhi syarat dan belum dikirimi kupon.</span>
+            <button class="btn primary sm" data-coupon-send="${k.id}" data-kind="coupon">Kirim kupon ke ${k.candidates.length} member</button></div>
+          <details class="mt"><summary class="muted">Lihat calon penerima</summary><div class="table-wrap"><table class="list"><tbody>
+            ${k.candidates.map((x) => `<tr class="click" data-member="${x.customer_id}"><td><div class="cell-main">${esc(x.name || "—")}</div><div class="cell-sub">${esc(x.email)}</div></td>
+              <td class="nowrap">Sisa ${x.days_left} hari</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+        ${n.expired_due ? `<div class="note warn mt flex"><span class="grow"><b>${n.expired_due} kupon</b> sudah berakhir tanpa dipakai. Kirim email pemberitahuan "kupon sudah berakhir".</span>
+            <button class="btn sm" data-coupon-send="${k.id}" data-kind="expired">Kirim email kupon berakhir (${n.expired_due})</button></div>` : ""}
+        ${rows.length ? `<div class="table-wrap mt"><table class="list"><thead><tr><th>Member</th><th>Kode</th><th>Status</th><th>Berlaku sampai</th><th></th></tr></thead><tbody>
+          ${rows.map((c) => `<tr><td class="click" data-member="${c.customer_id}"><div class="cell-main">${esc(c.name || "—")}</div><div class="cell-sub">${esc(c.email)}</div></td>
+            <td class="mono nowrap">${esc(c.code)}</td>
+            <td>${couponBadge(c)}${c.used_order_code ? `<div class="cell-sub mono">${esc(c.used_order_code)}</div>` : c.pending_order_code ? `<div class="cell-sub mono">${esc(c.pending_order_code)}</div>` : ""}
+              ${c.state === "berakhir" ? `<div class="cell-sub">${c.expired_notice_at ? `Email berakhir ${ago(c.expired_notice_at)}` : "Email berakhir belum dikirim"}</div>` : ""}</td>
+            <td class="nowrap">${c.valid_until ? fmtDateTime(c.valid_until) : "—"}</td>
+            <td class="right">${c.whatsapp && (c.state === "berlaku" || c.state === "berakhir") ? `<button class="btn wa sm" data-coupon-wa="${c.id}">${c.state === "berlaku" ? "Info kupon" : "Kabari"}</button>` : ""}</td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="faint" style="margin-bottom:0">Belum ada kupon yang dikirim.</p>`}
+      </div>`;
+    };
+    page().innerHTML = head("Pengingat", "Member yang masa aktifnya akan atau baru saja habis.", owner ? `<button class="btn" id="camp-new">Event kupon baru</button>` : "") + `
+      <div class="tabs"><button class="tab" data-go="pengingat/perlu">Perlu WhatsApp</button><button class="tab" data-go="pengingat/semua">Semua (±30 hari)</button>
+        <button class="tab active" data-go="pengingat/kupon">Kupon</button></div>
+      <div class="note mb">Kupon dikirim <b>lewat email</b> dari Gmail (Apps Script), paling banyak ±100 email per hari. Setiap kupon pribadi: hanya untuk email penerimanya, sekali pakai,
+        untuk Membership saja. Member mengisi kodenya di Form Membership; harga di kartu order otomatis terpotong. Kupon terpakai saat order disetujui.</div>
+      ${camps.length ? camps.map(card).join("") : `<div class="card">${empty("Belum ada event kupon", owner ? "Buat event baru dengan tombol di atas." : "Pemilik bisa membuat event kupon.")}</div>`}`;
+    $$("[data-coupon-send]").forEach((b) => b.onclick = () => sendCoupons(camps.find((k) => k.id === Number(b.dataset.couponSend)), b.dataset.kind, b));
+    $$("[data-coupon-wa]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const c = list.find((x) => x.id === Number(b.dataset.couponWa));
+      openWa(c.whatsapp, couponWaText(c, c.state === "berlaku" ? "info_kupon" : "kupon_berakhir"));
+    });
+    $$("[data-camp-edit]").forEach((b) => b.onclick = () => campaignDialog(camps.find((k) => k.id === Number(b.dataset.campEdit))));
+    if ($("#camp-new")) $("#camp-new").onclick = () => campaignDialog(null);
+  }
+  // Kirim email kupon / kupon berakhir per 40 sampai habis (atau kuota Gmail hari ini habis).
+  async function sendCoupons(k, kind, btn) {
+    const n = kind === "coupon" ? k.candidates.length : k.counts.expired_due;
+    const ok = await confirmBox(kind === "coupon" ? `Kirim kupon ke ${n} member?` : `Kirim email kupon berakhir ke ${n} member?`,
+      kind === "coupon" ? `Setiap member menerima kode pribadi diskon <b>${k.percent}%</b> lewat email. Kupon berlaku <b>${k.valid_days} hari</b> sejak emailnya terkirim.
+        Pengiriman bisa memakan waktu sekitar 1 menit per 40 email; jangan tutup halaman ini.`
+        : `Member yang kuponnya sudah berakhir tanpa dipakai menerima email pemberitahuan. Setiap member hanya dikirimi sekali.`,
+      kind === "coupon" ? "Kirim kupon" : "Kirim email");
+    if (!ok) return;
+    let sent = 0, failed = [], res, quotaOut = false;
+    btn.disabled = true;
+    try {
+      do {
+        btn.innerHTML = `Mengirim… ${sent}/${n}`;
+        res = await db.fn("admin-account", { action: "coupon_send", campaignId: k.id, kind });
+        sent += res.sent || 0;
+        failed = failed.concat(res.failed || []);
+        quotaOut = !!res.quotaOut;
+      } while (res.more);
+    } catch (e) {
+      toast(e.message || String(e), true);
+    } finally {
+      btn.disabled = false;
+    }
+    changed();
+    await modal({ title: sent ? "Email terkirim" : "Belum ada email terkirim",
+      body: `<p><b>${sent}</b> email terkirim.</p>` +
+        (quotaOut ? `<div class="note warn">Kuota email Gmail hari ini habis. Sisanya kirim lagi besok dengan tombol yang sama.</div>` : "") +
+        (failed.length ? `<div class="note danger mt">Gagal: ${failed.map((f) => `${esc(f.email)} (${esc(f.message)})`).join(", ")}</div>` : "") });
+    rerender(true);
+  }
+  // Pemilik: event kupon baru atau ubah. Kode kupon baru dibuat saat dikirim.
+  async function campaignDialog(k) {
+    const v = (x) => (x == null ? "" : esc(x));
+    const r = await modal({
+      title: k ? `Ubah ${k.name}` : "Event kupon baru",
+      body: `<label class="field"><span>Nama event</span><input type="text" name="name" maxlength="80" value="${v(k?.name)}" placeholder="Contoh: Diskon Lebaran 30% Maret 2027"></label>
+        <div class="row2"><label class="field"><span>Diskon (%)</span><input type="text" inputmode="numeric" name="percent" value="${v(k?.percent ?? 50)}"></label>
+        <label class="field"><span>Berlaku (hari sejak dikirim)</span><input type="text" inputmode="numeric" name="valid_days" value="${v(k?.valid_days ?? 15)}"></label></div>
+        <label class="field"><span>Syarat sisa masa aktif (hari)</span><input type="text" inputmode="numeric" name="min_days_left" value="${v(k?.min_days_left ?? 0)}">
+          <div class="help">Hanya member aktif dengan sisa masa paling sedikit sekian hari saat kupon dikirim. 0 = semua member aktif.</div></label>
+        <label class="field"><span>Catatan <em class="faint">(opsional)</em></span><input type="text" name="note" maxlength="200" value="${v(k?.note)}"></label>
+        ${k ? `<label class="choice"><input type="checkbox" name="active" value="1"${k.active ? " checked" : ""}><span>Aktif (kupon baru masih bisa dikirim)</span></label>` : ""}`,
+      buttons: [{ label: "Batal", value: null }, { label: "Simpan", value: true, cls: "primary", submit: true,
+        validate: (d) => (!d.name || d.name.trim().length < 3 ? "Isi nama event." : !(Number(d.percent) >= 1 && Number(d.percent) <= 100) ? "Diskon 1 sampai 100 persen."
+          : !(Number(d.valid_days) >= 1) ? "Masa berlaku minimal 1 hari." : "") }],
+    });
+    if (!r) return;
+    const d = r.data || r;
+    const ok = await busy(null, () => db.rpc("coupon_campaign_save", { p: { id: k?.id ?? null, name: d.name, percent: Number(d.percent), valid_days: Number(d.valid_days),
+      min_days_left: Number(d.min_days_left) || 0, note: d.note || null, active: k ? !!d.active : true } }));
+    if (ok === undefined) return;
+    toast("Event kupon disimpan.");
+    rerender(true);
+  }
+
   // Menu lama "Pemasukan" sekarang ada di Keuangan (keuangan.js).
   pages.pemasukan = async () => { location.replace("#keuangan"); };
 
   // ── Produk & Harga ──────────────────────────────────────
   pages.produk = async () => {
-    S.products = await db.get("products", "select=*&order=sort");
+    const [prods, versions] = await Promise.all([db.get("products", "select=*&order=sort"),
+      db.get("toolkit_version_list", "order=product_code,created_at.desc").catch(() => [])]);
+    S.products = prods;
+    const owner = S.me?.role === "owner";
+    const versionCard = `<h2 class="line-head lt">Login aplikasi toolkit</h2>
+      <div class="card pad mb"><p class="muted" style="margin-top:0">Aplikasi toolkit login dengan <b>akun yang sama</b> seperti launcher (email + password dari panel) dan hanya terbuka
+        bila orangnya punya toolkit itu. Setiap versi aplikasi didaftarkan pemilik saat rilis. Matikan versi lama setelah pembeli sempat memperbarui.</p>
+        ${versions.length ? `<div class="table-wrap"><table class="list"><thead><tr><th>Toolkit</th><th>Versi</th><th>Login 30 hari</th><th>Status</th><th></th></tr></thead><tbody>
+          ${versions.map((v, i) => `<tr><td>${esc(v.product_name)}</td><td class="mono">${esc(v.version)}</td><td>${Number(v.logins_30d) || 0}</td>
+            <td><span class="badge ${v.enabled ? "ok" : ""}">${v.enabled ? "Aktif" : "Dimatikan"}</span></td>
+            <td class="right">${owner ? `<button class="btn sm ghost" data-ver="${i}">${v.enabled ? "Matikan" : "Nyalakan"}</button>` : ""}</td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="faint" style="margin:0">Belum ada versi aplikasi toolkit yang terdaftar. Lihat SISTEM D04 ADMIN.md bagian Login aplikasi toolkit.</p>`}
+      </div>`;
     const today = todayWib().replace(/-/g, "");
     const formCell = (p) => {
       const u = formUrl(p), open = p.kind === "member" ? true : p.form_open;
@@ -1908,7 +2128,7 @@ Thank you for helping make Dzerofour better!` },
         <th>Kode order</th><th>Link unduh</th><th>Form order</th><th>Status</th><th></th></tr></thead><tbody>
         ${list.map(([p, i]) => `<tr><td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub mono">${esc(p.code)}</div></td>
           <td class="num nowrap">${money("IDR", p.price_idr)}<div class="cell-sub">${money("USD", p.price_usd)}</div></td>
-          ${kind === "member" ? `<td class="num nowrap">${p.renew_idr == null ? `<span class="faint">—</span>` : `${money("IDR", p.renew_idr)}<div class="cell-sub">${money("USD", p.renew_usd)}</div>`}</td>` : ""}
+          ${kind === "member" ? `<td class="num nowrap">${p.renew_idr == null ? `<span class="faint">Harga penuh</span>` : `${money("IDR", p.renew_idr)}<div class="cell-sub">${money("USD", p.renew_usd)}</div>`}</td>` : ""}
           <td>${p.duration_months ? `${p.duration_months} bulan` : "Selamanya"}</td>
           <td class="nowrap"><span class="badge mono">${esc(p.order_prefix || "D04")}</span><div class="cell-sub mono">${esc(p.order_prefix || "D04")}-${today}-001</div></td>
           <td>${downloadUrl(p) ? `<span class="badge ok">Ada</span>` : `<span class="badge warn">Belum diisi</span>`}</td>
@@ -1921,8 +2141,13 @@ Thank you for helping make Dzerofour better!` },
       <div class="note mb"><b>Form order dibuat otomatis.</b> Setiap kali produk disimpan, sistem membuat atau memperbarui Google Form produk itu
         (judul, harga, deskripsi). Toolkit <b>Dijual</b> = form menerima order; tidak dijual = form ditutup. Link form langsung muncul di Beranda dan di pesan Kirim link order.
         Setiap produk punya <b>kode order</b> sendiri; kode order lama tidak berubah.</div>
-      ${table("member")}${table("toolkit")}`;
+      ${table("member")}${table("toolkit")}${versionCard}`;
     $$("[data-product]").forEach((b) => b.onclick = () => productDialog(S.products[Number(b.dataset.product)]));
+    $$("[data-ver]").forEach((b) => b.onclick = async () => {
+      const v = versions[Number(b.dataset.ver)];
+      if (v.enabled && !await confirmBox(`Matikan ${v.product_name} ${v.version}?`, "Pemakai versi ini tidak bisa login sampai memperbarui aplikasinya.", "Matikan", true)) return;
+      if (await busy(b, () => db.rpc("toolkit_version_set", { p_product: v.product_code, p_version: v.version, p_enabled: !v.enabled }).then(() => true))) rerender(true);
+    });
     $("#new-toolkit").onclick = () => productDialog(null);
     $("#sync-forms").onclick = (e) => syncFormsNow(e.currentTarget);
   };
@@ -1964,7 +2189,7 @@ Thank you for helping make Dzerofour better!` },
         <label class="field"><span>Harga Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="price_usd" value="${v(p.price_usd)}"></div></label></div>
         ${p.kind === "member" ? `<div class="row2"><label class="field"><span>Perpanjangan Nasional</span><div class="money-input"><span>Rp</span><input type="text" inputmode="numeric" name="renew_idr" value="${v(p.renew_idr)}"></div></label>
         <label class="field"><span>Perpanjangan Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="renew_usd" value="${v(p.renew_usd)}"></div></label></div>
-        <div class="help" style="margin:-6px 0 12px">Kosongkan harga perpanjangan bila produk ini tidak punya harga perpanjangan.</div>` : ""}
+        <div class="help" style="margin:-6px 0 12px">Biarkan kosong: perpanjangan memakai harga penuh. Diskon untuk member lama sekarang lewat <b>kupon pribadi</b> (Pengingat → Kupon).</div>` : ""}
         <label class="field"><span>Lama akses (bulan)</span><input type="text" inputmode="numeric" name="duration_months" value="${v(p.duration_months)}" placeholder="Kosong = selamanya"></label>
         <label class="field"><span>Deskripsi singkat <em class="faint">(opsional)</em></span><textarea name="blurb" rows="3" maxlength="600" placeholder="Contoh: Ubah wajah pemain PES dengan sekali klik.">${v(p.blurb)}</textarea>
           <div class="help">Tampil di Google Form produk ini dan di pesan Kirim link order.</div></label>
@@ -2259,18 +2484,114 @@ Thank you for helping make Dzerofour better!` },
   }
 
   // ── Tim ─────────────────────────────────────────────────
+  const CERT_STATUS = { aktif: ["Aktif", "ok"], "tidak-aktif": ["Tidak aktif lagi", "warn"], dicabut: ["Dicabut", "danger"] };
   pages.tim = async () => {
-    const team = (await loadMembers(true)).filter((m) => m.is_team);
+    const [all, certs] = await Promise.all([loadMembers(true), db.get("team_certificate_list", "revoked_at=is.null").catch(() => [])]);
+    const team = all.filter((m) => m.is_team);
+    const certOf = (id) => certs.find((c) => c.customer_id === id);
     page().innerHTML = head("Tester Team", "Anggota Tester Team Dzerofour. Akses Exclusive Member tanpa batas dan tidak dihitung sebagai pemasukan.",
       `<button class="btn primary" id="add-team">Tambah anggota</button>`) + `
-      <div class="card table-wrap">${team.length ? `<table class="list"><thead><tr><th>Nama</th><th>Status</th><th>Akun login</th><th>Login terakhir</th></tr></thead><tbody>
-        ${team.map((m) => `<tr class="click" data-member="${m.id}"><td><div class="cell-main">${esc(m.name || "—")}</div><div class="cell-sub">${esc(m.email)}</div></td>
+      <div class="card table-wrap">${team.length ? `<table class="list"><thead><tr><th>Nama</th><th>Status</th><th>Akun login</th><th>Login terakhir</th><th>Sertifikat</th></tr></thead><tbody>
+        ${team.map((m) => { const c = certOf(m.id); return `<tr class="click" data-member="${m.id}"><td><div class="cell-main">${esc(m.name || "—")}</div><div class="cell-sub">${esc(m.email)}</div></td>
           <td>${m.has_access ? statusBadge(m) : `<span class="badge">Tidak aktif</span>`}</td><td>${accountBadge(m)}</td>
-          <td class="cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td></tr>`).join("")}</tbody></table>`
+          <td class="cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td>
+          <td>${c ? `<div class="mono cell-sub">${esc(c.code)}</div><span class="badge ${CERT_STATUS[c.status]?.[1] || ""}">${esc(CERT_STATUS[c.status]?.[0] || c.status)}</span>
+              <button class="btn sm" data-cert="${m.id}">Sertifikat</button>`
+            : `<button class="btn sm" data-cert="${m.id}">Buat sertifikat</button>`}</td></tr>`; }).join("")}</tbody></table>`
         : empty("Belum ada anggota Tester Team")}</div>
-      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya. Untuk menguji toolkit: buka namanya, lalu <b>Beri akses toolkit</b>.</p>`;
+      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya; sertifikatnya otomatis berstatus <b>Tidak aktif lagi</b>.
+        Untuk menguji toolkit: buka namanya, lalu <b>Beri akses toolkit</b>. Cek keaslian sertifikat: <a href="${CERT_PAGE}" target="_blank" rel="noopener">${CERT_PAGE.replace(/^https:\/\//, "")}</a></p>`;
     $("#add-team").onclick = async () => { if (await grantDialog("", "", true)) rerender(); };
+    $$("[data-cert]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const m = team.find((x) => x.id === b.dataset.cert), c = certOf(m.id);
+      return c ? certViewer(c, m) : certDialog(m, null);
+    });
   };
+
+  // ── Sertifikat Tester Team ──────────────────────────────
+  const CERT_PAGE = "https://priskojrmod.github.io/d04-admin/sertifikat/";
+  const certLink = (code) => `${CERT_PAGE}?kode=${encodeURIComponent(code)}`;
+  let certJs = null;
+  // Pembuat gambar dimuat saat pertama dibutuhkan (sertifikat/render.js, juga dipakai halaman cek keaslian).
+  const loadCertJs = () => certJs || (certJs = new Promise((ok, fail) => {
+    const sc = document.createElement("script");
+    sc.src = `sertifikat/render.js?v=${BUILD}`; sc.onload = ok; sc.onerror = () => { certJs = null; fail(new Error("Pembuat sertifikat gagal dimuat. Periksa koneksi.")); };
+    document.head.appendChild(sc);
+  }));
+  async function certDialog(m, c) {
+    const v = (x) => (x == null ? "" : esc(x));
+    const joined = c?.joined_on || (m.member_since ? new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(m.member_since)) : todayWib());
+    const r = await modal({
+      title: c ? `Ubah sertifikat ${c.code}` : "Buat sertifikat Tester Team",
+      body: `<p class="muted" style="margin-top:0">${esc(m.email)}${c ? "" : ". Kode sertifikat dibuat otomatis (nomor berikutnya)."}</p>
+        <label class="field"><span>Nama lengkap</span><input type="text" name="full_name" maxlength="80" value="${v(c?.full_name || m.name)}">
+          <div class="help">Tertulis besar di sertifikat. Pastikan ejaannya benar.</div></label>
+        <div class="row2"><label class="field"><span>Username <em class="faint">(bila modder)</em></span><input type="text" name="username" maxlength="40" value="${v(c?.username)}" placeholder="Contoh: rizkymods"></label>
+        <label class="field"><span>Role di tim</span><input type="text" name="role" maxlength="40" value="${v(c?.role || "Beta Tester")}" list="cert-roles"></label></div>
+        <datalist id="cert-roles"><option value="Beta Tester"><option value="Lead Tester"><option value="Bug Hunter"><option value="Gameplay Tester"><option value="Graphic Tester"></datalist>
+        <label class="field"><span>Bergabung sejak</span><input type="date" name="joined_on" value="${v(joined)}" max="${todayWib()}"></label>`,
+      buttons: [{ label: "Batal", value: null }, { label: c ? "Simpan" : "Buat sertifikat", value: true, cls: "primary", submit: true,
+        validate: (d) => (d.full_name.trim().length < 2 ? "Isi nama lengkap." : d.role.trim().length < 2 ? "Isi role di tim." : !d.joined_on ? "Isi tanggal bergabung." : "") }],
+    });
+    if (!r) return;
+    const res = await busy(null, () => db.rpc("team_certificate_save", { p: { customer_id: m.id, ...r.data } }));
+    if (!res) return;
+    toast(c ? "Sertifikat diperbarui." : `Sertifikat ${res.code} dibuat.`);
+    if (current.name === "tim") rerender(true);
+    certViewer({ ...res, status: "aktif" }, m);
+  }
+  async function certViewer(c, m) {
+    let theme = "gelap";
+    const canvas = document.createElement("canvas");
+    const draw = async () => { await loadCertJs(); await window.D04Cert.draw(canvas, c, { theme, scale: 2 }); };
+    const fileName = `Sertifikat ${c.code} ${c.full_name}`.replace(/[^\w .-]+/g, "").trim();
+    const r = await modal({
+      title: `Sertifikat ${c.code}`, wide: true,
+      body: `<div class="cert-preview"><p class="muted">Menyiapkan gambar…</p></div>
+        <div class="flex mt"><div class="seg" role="group" aria-label="Warna"><button type="button" class="on" data-ct="gelap">Gelap (digital)</button><button type="button" data-ct="krem">Krem (cetak)</button></div>
+          <span class="badge ${CERT_STATUS[c.status]?.[1] || ""}">${esc(CERT_STATUS[c.status]?.[0] || c.status || "")}</span></div>
+        <div class="flex mt"><button type="button" class="btn primary" data-cx="png">${ic("download")}Unduh PNG</button><button type="button" class="btn" data-cx="pdf">${ic("download")}PDF / Cetak</button>
+          ${m.whatsapp ? `<button type="button" class="btn wa" data-cx="wa">Kirim lewat WhatsApp</button>` : ""}<button type="button" class="btn ghost" data-cx="copy">Salin link cek</button></div>
+        <p class="help">Kirim PNG lewat WhatsApp: unduh dulu, lalu lampirkan gambarnya di chat (tombol WhatsApp membuka pesan berisi kode dan link cek keaslian).</p>`,
+      buttons: [{ label: "Tutup", value: null }, { label: "Ubah data", value: "edit" }, { label: "Cabut sertifikat", value: "revoke", cls: "danger" }],
+      onOpen: async (form) => {
+        const box = form.querySelector(".cert-preview");
+        try { await draw(); box.innerHTML = ""; canvas.style.width = "100%"; canvas.style.height = "auto"; canvas.style.borderRadius = "10px"; box.appendChild(canvas); }
+        catch (e) { box.innerHTML = `<div class="note danger">${esc(e.message || e)}</div>`; }
+        form.querySelectorAll("[data-ct]").forEach((b) => b.onclick = async () => {
+          theme = b.dataset.ct;
+          form.querySelectorAll("[data-ct]").forEach((x) => x.classList.toggle("on", x === b));
+          await draw();
+        });
+        form.querySelectorAll("[data-cx]").forEach((b) => b.onclick = async () => {
+          const act = b.dataset.cx;
+          if (act === "png") {
+            canvas.toBlob((blob) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${fileName}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }, "image/png");
+          } else if (act === "pdf") {
+            const w = window.open("", "_blank");
+            if (!w) return toast("Izinkan pop-up untuk membuka halaman cetak.", true);
+            w.document.write(`<!DOCTYPE html><html><head><title>${esc(fileName)}</title><style>@page{size:A4 landscape;margin:0}html,body{margin:0;background:#888}
+              img{display:block;width:297mm;height:210mm;margin:0 auto}.bar{position:fixed;top:10px;right:10px}@media print{.bar{display:none}body{background:none}}</style></head>
+              <body><div class="bar"><button onclick="print()">Cetak / Simpan PDF</button></div><img src="${canvas.toDataURL("image/png")}" onload="setTimeout(function(){print()},300)"></body></html>`);
+            w.document.close();
+          } else if (act === "wa") {
+            const lang = langOf(m.region);
+            openWa(m.whatsapp, tpl("kirim_sertifikat", { nama: c.full_name, role: c.role, kode_sertifikat: c.code, link_sertifikat: certLink(c.code) }, lang));
+          } else if (act === "copy") copy(certLink(c.code));
+        });
+      },
+    });
+    if (r?.value === "edit") return certDialog(m, c);
+    if (r?.value === "revoke") {
+      const x = await modal({ title: `Cabut sertifikat ${c.code}?`,
+        body: `<p>Halaman cek keaslian akan menampilkan <b>Tidak aktif lagi</b>. Anggota yang keluar dari tim sebenarnya sudah otomatis tidak aktif; cabut bila sertifikatnya salah atau perlu diganti.</p>
+          <label class="field"><span>Alasan</span><input type="text" name="reason" maxlength="200" placeholder="Contoh: salah nama, diganti sertifikat baru"></label>`,
+        buttons: [{ label: "Batal", value: null }, { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (d) => (d.reason.trim() ? "" : "Isi alasannya.") }] });
+      if (!x) return;
+      if (await busy(null, () => db.rpc("team_certificate_revoke", { p_id: c.id, p_reason: x.data.reason }).then(() => true))) { toast("Sertifikat dicabut."); rerender(true); }
+    }
+  }
 
   // ── Aktivitas ───────────────────────────────────────────
   const ACTION = {
@@ -2289,6 +2610,10 @@ Thank you for helping make Dzerofour better!` },
     "template.simpan": "Mengubah template WhatsApp", "form.perbarui": "Memperbarui Google Form", "laporan.masuk": "Laporan bug masuk",
     "laporan.bug": "Mengonfirmasi bug", "laporan.fixed": "Menandai bug Fixed", "laporan.hapus": "Menghapus laporan bug", "laporan.pulihkan": "Memulihkan laporan bug",
     "laporan.baru": "Mengembalikan laporan ke Baru", "laporan.kabari": "Mengabari pelapor bug",
+    "kupon.kirim": "Mengirim email kupon", "kupon.berakhir-kirim": "Mengirim email kupon berakhir", "kupon.pasang": "Memasang kupon di order",
+    "kupon.lepas": "Melepas kupon dari order", "kupon.event-baru": "Membuat event kupon", "kupon.event-ubah": "Mengubah event kupon",
+    "sertifikat.terbit": "Menerbitkan sertifikat Tester Team", "sertifikat.ubah": "Mengubah sertifikat", "sertifikat.cabut": "Mencabut sertifikat",
+    "toolkit.versi-aktif": "Menyalakan versi aplikasi toolkit", "toolkit.versi-mati": "Mematikan versi aplikasi toolkit",
   };
   // Aktivitas: satu kegiatan dua baris ("Rina menyetujui order …" + jam · rincian), dikelompokkan per hari,
   // dengan filter admin, jenis, dan pencarian. Dimuat 300 per halaman; filter berlaku pada yang sudah dimuat.
@@ -2394,12 +2719,12 @@ Thank you for helping make Dzerofour better!` },
 
         <div class="card pad"><h2>Daftar ulang member lama</h2>
           <p class="muted" style="margin-top:0">${d.legacy_total ? `<b>${d.legacy_done}</b> dari ${d.legacy_total} member lama sudah daftar ulang.` : "Data member lama belum disalin. Pemilik perlu menjalankan importLegacy di Apps Script."}</p>
-          ${opened ? `<div class="note ${left > 0 ? "ok" : "warn"}">Dibuka ${fmtDay(openedDay, true)}. ${left > 0 ? `Daftar ulang gratis berakhir ${fmtDay(addDays(closeDay, -1), true)} (sisa ${left} hari).` : `Masa daftar ulang gratis sudah berakhir ${fmtDay(addDays(closeDay, -1), true)}. Member lama sekarang membayar setengah harga.`}</div>`
+          ${opened ? `<div class="note ${left > 0 ? "ok" : "warn"}">Dibuka ${fmtDay(openedDay, true)}. ${left > 0 ? `Daftar ulang gratis berakhir ${fmtDay(addDays(closeDay, -1), true)} (sisa ${left} hari).` : `Masa daftar ulang gratis sudah berakhir ${fmtDay(addDays(closeDay, -1), true)}. Member lama sekarang membayar harga penuh (atau memakai kupon bila punya).`}</div>`
             : `<div class="note warn">Belum dibuka. Selama belum dibuka, member lama yang memenuhi syarat tetap bisa daftar ulang gratis tanpa batas waktu.</div>
                <button class="btn primary mt" id="open-rereg">Mulai masa daftar ulang hari ini</button>`}
           <ul class="muted" style="padding-left:18px;margin-bottom:0">
             <li>Gratis bila masa lama berakhir <b>${fmtDay(freeUntil, true)}</b> atau sesudahnya, dan mendaftar dalam ${days} hari sejak dibuka.</li>
-            <li>Selain itu membayar setengah harga, dan sisa masa lamanya tetap berjalan.</li>
+            <li>Selain itu membayar harga penuh (kupon pribadi bila punya), dan sisa masa lamanya tetap berjalan.</li>
             <li>Pembeli toolkit lama daftar ulang gratis untuk toolkit yang sama.</li>
           </ul>
         </div>
@@ -2408,7 +2733,8 @@ Thank you for helping make Dzerofour better!` },
           <dl class="kv">
             <dt>Rilis Dzerofour Patch</dt><dd>${fmtDay(release, true)}</dd>
             <dt>Masa langganan</dt><dd>12 bulan sejak disetujui</dd>
-            <dt>Perpanjangan</dt><dd>Setengah harga, sampai ${setting("renewal_grace_days") || 30} hari setelah habis. Lewat dari itu dihitung langganan baru.</dd>
+            <dt>Perpanjangan</dt><dd>Harga penuh. Masa aktif disambung bila diperpanjang paling lambat ${setting("renewal_grace_days") || 30} hari setelah habis; lewat dari itu dihitung langganan baru.</dd>
+            <dt>Diskon</dt><dd>Hanya lewat kupon pribadi (event). Lihat Pengingat → Kupon.</dd>
             <dt>Perpanjang lebih awal</dt><dd>Disambung dari tanggal habis, sisa hari tidak hilang.</dd>
             <dt>Pengingat email</dt><dd>${(setting("reminder_days") || []).map((x) => (x ? `${x} hari sebelum` : "saat habis")).join(", ")}</dd>
             <dt>Satu akun</dt><dd>Hanya aktif di satu PC pada satu waktu.</dd>
@@ -2521,8 +2847,15 @@ Thank you for helping make Dzerofour better!` },
         <li><b>Diblokir</b> atau <b>Akses dicabut</b>: sesuai keputusan sebelumnya.</li>
         <li><b>Versi launcher lama</b>: minta member mengunduh launcher terbaru.</li>
         <li>Tidak ada riwayat sama sekali: periksa email yang dipakai, lalu kirim ulang data login.</li></ul>`)}
-      ${q("Perpanjangan", `<p>Member mengisi form order yang sama. Sistem otomatis mengenali perpanjangan dan memasang <b>setengah harga</b>. Masa aktif baru disambung dari tanggal habis, jadi sisa hari member tidak hilang. Member yang sudah menerima data login tidak perlu dikirimi lagi.</p>`)}
-      ${q("Member lama (daftar ulang)", `<p>Member lama juga mengisi form order. Bila dulu memakai email lain, mereka mengisi kolom <b>Email lama</b>. Sistem menghitung sendiri apakah gratis atau setengah harga; harga daftar di kartu order sudah menyesuaikan.</p>`)}
+      ${q("Perpanjangan", `<p>Member mengisi form order yang sama. Sistem otomatis mengenali perpanjangan dengan <b>harga penuh</b>. Member yang punya kupon mengisi <b>Kode kupon</b> di form, lalu harganya dipotong otomatis. Masa aktif baru disambung dari tanggal habis, jadi sisa hari member tidak hilang. Member yang sudah menerima data login tidak perlu dikirimi lagi.</p>`)}
+      ${q("Kupon perpanjangan (diskon 50%)", `<ol>
+        <li>Buka <b>Pengingat → Kupon</b>. Kartu kampanye menunjukkan berapa member yang memenuhi syarat (member aktif dengan sisa masa minimal 150 hari, bukan Tester Team, tidak diblokir) dan belum dikirimi kupon.</li>
+        <li>Klik <b>Kirim kupon ke … member</b>. Setiap member menerima email berisi kode pribadi, misalnya <span class="mono">D04-50-7KQ2M9</span>. Kupon berlaku <b>15 hari</b> sejak emailnya terkirim, sekali pakai, hanya untuk email penerimanya. Gmail membatasi sekitar 100 email per hari; bila kuota habis, lanjutkan besok dengan tombol yang sama.</li>
+        <li>Member mengisi <b>Kode kupon</b> di Form Membership. Di kartu order, harga sudah terpotong dan tertulis <b>Kupon …</b>. Kupon baru dianggap terpakai saat order <b>disetujui</b>; bila order ditolak atau dibatalkan, kuponnya bisa dipakai lagi selama masih berlaku.</li>
+        <li>Lupa mengisi kode? Kartu order menampilkan catatan <b>member ini punya kupon</b>; klik <b>Pasang kupon</b>. Salah pasang: klik <b>Lepas kupon</b>.</li>
+        <li>Kupon yang berakhir tanpa dipakai: klik <b>Kirim email kupon berakhir</b> (sekali per member). Untuk menyapa lewat WhatsApp, pakai tombol <b>Kabari</b> di baris kuponnya.</li></ol>
+        <p>Kupon di detail member ada di kartu <b>Membership</b>; filter <b>Punya kupon</b> ada di daftar Membership. Hanya pemilik yang bisa mengubah atau menyelesaikan kampanye.</p>`)}
+      ${q("Member lama (daftar ulang)", `<p>Member lama juga mengisi form order. Bila dulu memakai email lain, mereka mengisi kolom <b>Email lama</b>. Sistem menghitung sendiri apakah gratis atau harga penuh; harga daftar di kartu order sudah menyesuaikan.</p>`)}
       ${q("Pengingat masa habis", `<p>Email dikirim otomatis setiap pagi. Buka menu <b>Pengingat</b> dan klik <b>Kirim WhatsApp</b> untuk setiap member di daftar <b>Perlu WhatsApp</b>. Pesan sudah terisi, tinggal tekan kirim di WhatsApp.</p>`)}
       ${q("Akun dipinjamkan atau dijual", `<p>Tanda-tandanya: di Riwayat login ada peringatan <b>dipakai di banyak PC</b>. Konfirmasi dulu ke member. Bila terbukti melanggar, klik <b>Blokir member ini</b> dan tulis alasannya.</p>`)}
       ${q("Keuangan: mencatat pengeluaran dan pemasukan lain", `<p>Buka <b>Keuangan</b>, tekan <b>Pengeluaran</b> atau <b>Pemasukan</b>. Isi tanggal uang keluar/masuk, akun, kategori, dan jumlah. Foto nota boleh dilampirkan. Pemasukan dari order tercatat sendiri saat order disetujui, jadi tidak perlu dicatat lagi.</p>`)}
@@ -2535,6 +2868,14 @@ Thank you for helping make Dzerofour better!` },
         <li>Tekan <b>Simpan rekonsiliasi</b>.</li></ol>`)}
       ${q("Keuangan: Tutup Bulan dan Rekap Omset", `<p>Mulai tanggal 1, buka <b>Keuangan → Rekap Omset</b> untuk bulan lalu. Pastikan semua akun sudah direkonsiliasi, isi kurs USD ke IDR (misalnya kurs tengah Bank Indonesia hari terakhir bulan itu), lalu tekan <b>Tutup Bulan</b>. Rekap dibekukan dan bisa diunduh sebagai PDF atau Excel. Transaksi bulan itu tidak bisa diubah lagi; kesalahan yang ditemukan kemudian dicatat sebagai koreksi di bulan berjalan.</p>`)}
       ${q("Keuangan: Tutup Buku akhir tahun", `<p>Setelah Desember ditutup, pemilik membuka <b>Keuangan → Tutup Buku</b>, memeriksa Laporan Tahunan, lalu menekan <b>Tutup Buku</b>. Saldo akhir tiap akun otomatis menjadi saldo awal tahun berikutnya.</p>`)}
+      ${q("Keuangan: omset per lini (Membership dan Toolkit)", `<p><b>Ringkasan</b>, <b>Rekap Omset</b>, dan <b>Tutup Buku</b> memisahkan omset bersih <b>Membership</b> dan <b>Toolkit</b> (order dikurangi potongan biaya dan refund, menurut produknya). Pemasukan lain seperti sponsor tidak masuk lini mana pun. Tabel <b>Toolkit per produk</b> menunjukkan jumlah terjual tiap toolkit, dan baris <b>Diskon kupon</b> menunjukkan berapa omset yang diberikan sebagai potongan kupon. Semuanya ikut terunduh di PDF dan Excel.</p>`)}
+      ${q("Sertifikat Tester Team", `<ol>
+        <li>Buka <b>Tester Team</b>. Kolom <b>Sertifikat</b> menunjukkan siapa yang sudah punya.</li>
+        <li>Klik <b>Buat sertifikat</b> pada anggota tim (hanya pemilik), periksa nama, username, peran, dan tanggal bergabung, lalu simpan. Kodenya otomatis, misalnya <span class="mono">D04-TT-2026-001</span>.</li>
+        <li>Di jendela sertifikat: pilih tema <b>Gelap</b> (untuk dikirim digital) atau <b>Krem</b> (untuk dicetak), lalu <b>Unduh PNG</b> atau <b>PDF / Cetak</b>. Tombol <b>Kirim lewat WhatsApp</b> menyiapkan pesan berisi link cek keaslian.</li>
+        <li>Siapa saja bisa mengecek keaslian lewat link cek (tombol <b>Salin link cek</b>) dengan memasukkan kodenya. Email dan nomor WA tidak pernah ditampilkan.</li>
+        <li>Anggota keluar dari tim atau melanggar: klik <b>Cabut sertifikat</b> dan tulis alasannya. Halaman cek langsung menampilkan <b>Dicabut</b>.</li></ol>`)}
+      ${q("Login aplikasi toolkit", `<p>Aplikasi toolkit (misalnya PES Face Toolkit) login dengan email dan password yang sama dengan launcher, dan hanya terbuka bila orangnya punya toolkit itu. Satu akun aktif di satu PC per toolkit. Riwayatnya ada di detail orang, bagian <b>Aplikasi toolkit</b>. Versi aplikasi didaftarkan pemilik; di <b>Produk &amp; Harga → Login aplikasi toolkit</b> pemilik bisa mematikan versi lama.</p>`)}
       ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, ambil screenshot layarnya (di HP: tombol power + volume bawah; di laptop: <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
       ${q("Pasang panel di layar utama HP", `<p>Buka panel di Chrome HP, ketuk menu <b>⋮</b> di kanan atas, lalu pilih <b>Tambahkan ke layar utama</b> (atau <b>Instal aplikasi</b>). Ikon D04 Admin muncul di layar HP dan terbuka seperti aplikasi.</p>`)}
       ${q("Tema terang atau gelap", `<p>Ketuk ikon bulan/matahari di kanan atas, atau buka <b>Pengaturan → Tampilan</b>. Pilihan <b>Otomatis</b> mengikuti setelan HP.</p>`)}
@@ -2582,6 +2923,10 @@ Thank you for helping make Dzerofour better!` },
     if (att) { attachProof(Number(att.dataset.attachProof), att); return; }
     const ap = t.closest("[data-approve]");
     if (ap) { approveOrder(Number(ap.dataset.approve), ap); return; }
+    const cpOn = t.closest("[data-coupon-on]");
+    if (cpOn) { setOrderCoupon(Number(cpOn.dataset.couponOn), cpOn.dataset.code, cpOn); return; }
+    const cpOff = t.closest("[data-coupon-off]");
+    if (cpOff) { setOrderCoupon(Number(cpOff.dataset.couponOff), null, cpOff); return; }
     const rj = t.closest("[data-reject]");
     if (rj) { rejectOrder(Number(rj.dataset.reject), rj); return; }
     const rd = t.closest("[data-reject-dupe]");
@@ -2616,7 +2961,7 @@ Thank you for helping make Dzerofour better!` },
   // ════════════════════════════════════════════════════════ versi baru
   // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
   // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
-  const BUILD = "2026-12-09b";
+  const BUILD = "2026-12-09c";
   let updateShown = false;
   async function checkVersion() {
     if (updateShown || document.hidden) return;

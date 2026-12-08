@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#11110d">
+  <title>Cek Sertifikat Tester Team — Dzerofour</title>
+  <meta name="description" content="Cek keaslian sertifikat Dzerofour Tester Team dengan kode sertifikat. Verify a Dzerofour Tester Team certificate.">
+  <link rel="icon" href="../assets/favicon.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    /* Gaya priskojrmod.github.io: Inter Tight, hitam zaitun + krem, aksen lime, pill dan kartu kaca, rata tengah. */
+    :root { --ink: #14140f; --lime: #d9f03b; --cream: #fbf7ea; --mute: rgba(251,247,234,.62); --mute2: rgba(251,247,234,.4);
+      --glass: linear-gradient(rgba(255,255,255,.12), rgba(255,255,255,.04)); --line: rgba(255,255,255,.16); }
+    * { box-sizing: border-box; }
+    html { background: #11110d; }
+    body { margin: 0; min-height: 100vh; color: var(--cream); font: 16px/1.55 "Inter Tight", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased; text-align: center;
+      background: radial-gradient(ellipse 90% 55% at 50% 0%, #4c4f2b 0%, #24251a 45%, #11110d 80%) no-repeat, #11110d; }
+    main { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; display: flex; flex-direction: column; align-items: center; }
+    .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 500; font-size: 20px; color: var(--cream); text-decoration: none; }
+    .logo svg { width: 44px; height: 19px; fill: currentColor; }
+    .pill { margin-top: 22px; display: inline-flex; align-items: center; gap: 10px; padding: 5px 16px 5px 5px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--glass); font-size: 14px; font-weight: 500; }
+    .pill b { background: var(--lime); color: var(--ink); border-radius: 999px; padding: 2px 11px; font-size: 12.5px; font-weight: 600; }
+    h1 { margin: 26px 0 8px; font-size: clamp(34px, 7vw, 56px); line-height: 1.05; font-weight: 500; letter-spacing: -.03em; }
+    h1 .dot { color: var(--lime); }
+    .lead { margin: 0; max-width: 520px; color: var(--mute); }
+    .lead em { display: block; font-style: normal; color: var(--mute2); font-size: 14.5px; }
+    form { margin-top: 28px; display: flex; gap: 8px; width: 100%; max-width: 520px; padding: 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); }
+    input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--cream); font: 500 18px/1 "Inter Tight", system-ui, sans-serif;
+      letter-spacing: .03em; text-transform: uppercase; padding: 0 14px; outline: none; }
+    input::placeholder { color: var(--mute2); text-transform: none; letter-spacing: 0; font-weight: 400; }
+    button { border: 0; border-radius: 999px; background: var(--lime); color: var(--ink); font: 600 15px/1 "Inter Tight", system-ui, sans-serif; padding: 13px 22px; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    .result { margin-top: 30px; width: 100%; }
+    .card { border: 1px solid var(--line); background: var(--glass); border-radius: 22px; padding: 22px 20px; }
+    .status { display: inline-flex; align-items: center; gap: 8px; padding: 6px 15px; border-radius: 999px; font-weight: 600; font-size: 14.5px; }
+    .status.ok { background: var(--lime); color: var(--ink); }
+    .status.off { background: rgba(255,255,255,.1); color: var(--cream); border: 1px solid var(--line); }
+    .status.bad { background: #5b1f1a; color: #ffd9d3; }
+    .name { margin: 14px 0 4px; font-size: clamp(26px, 5vw, 38px); font-weight: 500; letter-spacing: -.02em; line-height: 1.1; }
+    .chips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+    .chip { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); font-size: 14px; font-weight: 500; }
+    .chip.role { background: var(--lime); color: var(--ink); border-color: transparent; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+    .grid div { border: 1px solid var(--line); border-radius: 16px; padding: 10px 8px; }
+    .grid span { display: block; font-size: 12.5px; color: var(--mute); }
+    .grid b { font-weight: 500; font-size: 15.5px; }
+    .grid .code b { color: var(--lime); font-weight: 600; letter-spacing: .02em; }
+    .note { margin-top: 14px; font-size: 13.5px; color: var(--mute); }
+    canvas { display: block; width: 100%; height: auto; margin-top: 18px; border-radius: 14px; border: 1px solid var(--line); }
+    footer { margin-top: 40px; font-size: 13px; color: var(--mute2); }
+    footer a { color: var(--mute); }
+    @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } form { border-radius: 22px; flex-direction: column; } input { padding: 12px 14px; text-align: center; } }
+  </style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="d04" viewBox="0 0 2475 1075"><path fill-rule="evenodd" d="M0 0H727.5A537.5 537.5 0 0 1 727.5 1075H241A80 80 0 0 1 161 995V178C161 55.24 50 0 0 0ZM457 296V779H727.5A241.5 241.5 0 0 0 727.5 296Z"/><path d="M1088.5 40.22A537.5 537.5 0 1 1 1088.5 1034.78A614.5 614.5 0 0 0 1292.56 779A241.5 241.5 0 0 0 1534 537.5A241.5 241.5 0 0 0 1292.56 296A614.5 614.5 0 0 0 1088.5 40.22Z"/><path d="M2031 148A148 148 0 0 1 2327 148V927A148 148 0 0 1 2031 927Z"/><path d="M1906.09 571H2327A148 148 0 0 1 2327 867H1811.19A614.5 614.5 0 0 0 1906.09 571Z"/></symbol></svg>
+<main>
+  <a class="logo" href="https://priskojrmod.github.io/"><svg><use href="#d04"/></svg>Dzerofour</a>
+  <div class="pill"><b>Official</b>Tester Team Certificate</div>
+  <h1>Cek sertifikat<span class="dot">.</span></h1>
+  <p class="lead">Ketik kode sertifikat untuk memastikan sertifikat Tester Team ini asli.
+    <em>Enter the certificate ID to verify a Dzerofour Tester Team certificate.</em></p>
+  <form id="f" autocomplete="off">
+    <input id="kode" name="kode" placeholder="Contoh: D04-TT-2026-001" aria-label="Kode sertifikat" maxlength="30" spellcheck="false">
+    <button id="go" type="submit">Cek / Verify</button>
+  </form>
+  <div class="result" id="out" aria-live="polite"></div>
+  <footer>Data dari sistem Dzerofour. Email dan nomor WhatsApp anggota tidak pernah ditampilkan.<br>
+    <a href="https://priskojrmod.github.io/">priskojrmod.github.io</a></footer>
+</main>
+<script src="../config.js"></script>
+<script src="render.js?v=2026-12-09c"></script>
+<script>
+  (function () {
+    const cfg = window.D04_CONFIG || {};
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    async function check(code) {
+      code = code.trim().toUpperCase().replace(/\s+/g, "");
+      if (!code) return;
+      $("#go").disabled = true;
+      $("#out").innerHTML = `<p class="note">Memeriksa… / Checking…</p>`;
+      try {
+        const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/verify_certificate`, {
+          method: "POST", headers: { "Content-Type": "application/json", apikey: cfg.publishableKey, Authorization: `Bearer ${cfg.publishableKey}` },
+          body: JSON.stringify({ p_code: code }),
+        });
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        const d = await res.json();
+        history.replaceState(null, "", `?kode=${encodeURIComponent(code)}`);
+        if (!d.found) {
+          $("#out").innerHTML = `<div class="card"><span class="status bad">Tidak ditemukan / Not found</span>
+            <p class="note">Kode <b>${esc(code)}</b> tidak terdaftar. Periksa lagi penulisannya.<br>This certificate ID is not registered.</p></div>`;
+          return;
+        }
+        $("#out").innerHTML = `<div class="card">
+          <span class="status ${d.active ? "ok" : "off"}">${d.active ? "✓ Asli · Aktif / Valid · Active" : "Asli · Tidak aktif lagi / Valid · No longer active"}</span>
+          <div class="name">${esc(d.full_name)}</div>
+          <div class="chips">${d.username ? `<span class="chip">@${esc(d.username)}</span>` : ""}<span class="chip role">${esc(d.role)}</span><span class="chip">${esc(d.team)}</span></div>
+          <div class="grid"><div><span>Bergabung · Joined</span><b>${esc(D04Cert.tgl(d.joined_on))}</b></div>
+            <div class="code"><span>Kode · Certificate ID</span><b>${esc(d.code)}</b></div>
+            <div><span>Diterbitkan · Issued</span><b>${esc(D04Cert.tgl(d.issued_on))}</b></div></div>
+          ${d.active ? "" : `<p class="note">Sertifikat ini asli, tetapi pemiliknya sudah tidak aktif di Tester Team.<br>This certificate is genuine, but its holder is no longer an active Tester Team member.</p>`}
+          <canvas id="cv" aria-label="Gambar sertifikat"></canvas></div>`;
+        D04Cert.draw($("#cv"), d, { theme: "gelap", scale: 1.5 });
+      } catch (e) {
+        $("#out").innerHTML = `<div class="card"><span class="status bad">Gagal memeriksa / Check failed</span><p class="note">Coba lagi sebentar lagi. / Please try again later.</p></div>`;
+      } finally {
+        $("#go").disabled = false;
+      }
+    }
+    $("#f").addEventListener("submit", (e) => { e.preventDefault(); check($("#kode").value); });
+    const q = new URLSearchParams(location.search).get("kode");
+    if (q) { $("#kode").value = q; check(q); }
+  })();
+</script>
+</body>
+</html>
