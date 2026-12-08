@@ -564,18 +564,18 @@ Terima kasih!`,
 Renewal order: {link_order}
 
 Thank you!` },
-    kirim_sertifikat: { label: "Kirim sertifikat", use: "Tester Team → Sertifikat → Kirim lewat WhatsApp",
-      vars: ["nama", "role", "kode_sertifikat", "link_sertifikat"],
-      id: `Halo {nama}! Ini sertifikat resmi kamu sebagai *{role}* di Dzerofour Tester Team.
+    kirim_sertifikat: { label: "Kirim sertifikat", use: "Sertifikat → Lihat → Kirim lewat WhatsApp",
+      vars: ["nama", "judul", "kode_sertifikat", "link_sertifikat"],
+      id: `Halo {nama}! Selamat, kamu menerima *{judul}* dari Dzerofour.
 Kode sertifikat: *{kode_sertifikat}*
-Cek keaslian: {link_sertifikat}
+Lihat, unduh (PNG/PDF), dan cek keasliannya: {link_sertifikat}
 
-Terima kasih sudah membantu menguji dan menyempurnakan Dzerofour Patch!`,
-      en: `Hi {nama}! Here is your official certificate as *{role}* of the Dzerofour Tester Team.
+Terima kasih!`,
+      en: `Hi {nama}! Congratulations, you have received the *{judul}* from Dzerofour.
 Certificate ID: *{kode_sertifikat}*
-Verify: {link_sertifikat}
+View, download (PNG/PDF), and verify it: {link_sertifikat}
 
-Thank you for helping test and shape Dzerofour Patch!` },
+Thank you!` },
     juara: { label: "Ucapan juara teraktif", use: "Membership → Juara teraktif → Ucapkan selamat",
       vars: ["nama", "peringkat", "periode", "hari_aktif"],
       id: `Halo {nama}! Selamat, kamu jadi Juara {peringkat} member paling aktif Dzerofour {periode} dengan {hari_aktif} hari aktif. Terima kasih sudah setia memakai Dzerofour Patch!`,
@@ -617,7 +617,7 @@ Thank you for helping make Dzerofour better!` },
     batas_perpanjang: "batas perpanjangan disambung", peringkat: "peringkat juara", periode: "periode juara", hari_aktif: "jumlah hari aktif",
     link_paket: "link paket ZIP laporan", link_form_laporan: "link Form Lapor Bug", kode_laporan: "kode laporan", judul_laporan: "judul laporan",
     catatan: "catatan perbaikan", kode_kupon: "kode kupon pribadi", diskon: "persen diskon kupon", harga_kupon: "harga setelah kupon",
-    kupon_sampai: "batas berlaku kupon", role: "role di Tester Team", kode_sertifikat: "kode sertifikat", link_sertifikat: "link cek keaslian sertifikat",
+    kupon_sampai: "batas berlaku kupon", role: "label di bawah nama (lama)", judul: "judul sertifikat", kode_sertifikat: "kode sertifikat", link_sertifikat: "link lihat & cek keaslian sertifikat",
   };
   // Bahasa pesan: Internasional → English, selain itu Indonesia.
   const langOf = (region) => (region === "internasional" || region === "USD" ? "en" : "id");
@@ -780,7 +780,7 @@ Thank you for helping make Dzerofour better!` },
 
   // ── Menu bawah (HP) & tema ──────────────────────────────
   const TABBAR = ["beranda", "order", "member", "pengingat"];
-  const MORE = [["toolkit", "Toolkit", "tool"], ["laporan", "Laporan Bug", "bug"], ["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tester Team", "star"],
+  const MORE = [["toolkit", "Toolkit", "tool"], ["laporan", "Laporan Bug", "bug"], ["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tester Team", "star"], ["sertifikat", "Sertifikat", "award"],
     ["aktivitas", "Aktivitas", "list"], ["pengaturan", "Pengaturan", "sliders"], ["bantuan", "Bantuan", "help"]];
 
   const THEME_KEY = "d04admin.theme";
@@ -1657,7 +1657,8 @@ Thank you for helping make Dzerofour better!` },
         <div class="p-meta">${regionBadge(r.region)}</div>
         <div class="p-days"><b>${r.days}</b> hari aktif</div>
         <div class="cell-sub">${r.logins} login · terakhir ${ago(r.last_at)}</div>
-        ${r.whatsapp ? `<button type="button" class="btn wa sm" data-congrats="${r.rank}">Ucapkan selamat</button>` : ""}
+        <div class="flex" style="justify-content:center">${r.whatsapp ? `<button type="button" class="btn wa sm" data-congrats="${r.rank}">Ucapkan selamat</button>` : ""}
+          <button type="button" class="btn sm" data-champ-cert="${r.rank}">Beri sertifikat</button></div>
       </div>`;
     page().innerHTML = head("Membership", "Member yang paling rajin membuka Dzerofour Launcher.") + memberViews("juara") + `
       <div class="toolbar">
@@ -1665,10 +1666,11 @@ Thank you for helping make Dzerofour better!` },
         <div class="seg" role="group" aria-label="Wilayah">${REGIONS.filter(([k]) => k !== "lainnya").map(([k, l]) => `<button type="button" class="${k === champRegion ? "on" : ""}" data-champ-region="${k}">${l}</button>`).join("")}</div>
       </div>
       ${top.length ? `<div class="podium">${top.map(podium).join("")}</div>` : `<div class="card">${empty("Belum ada yang login di periode ini", "Coba pilih periode lain.")}</div>`}
-      ${rest.length ? `<div class="card table-wrap mt"><table class="list"><thead><tr><th>Peringkat</th><th>Nama</th><th>Hari aktif</th><th>Login</th><th>Login terakhir</th></tr></thead><tbody>
+      ${rest.length ? `<div class="card table-wrap mt"><table class="list"><thead><tr><th>Peringkat</th><th>Nama</th><th>Hari aktif</th><th>Login</th><th>Login terakhir</th><th></th></tr></thead><tbody>
         ${rest.map((r) => `<tr class="click" data-member="${r.id}"><td class="rank-no">${r.rank}</td>
           <td><div class="cell-main">${esc(r.name || "—")} ${regionBadge(r.region)}</div><div class="cell-sub">${esc(r.email)}</div></td>
-          <td class="nowrap"><b>${r.days}</b> hari</td><td>${r.logins}</td><td class="nowrap cell-sub">${ago(r.last_at)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+          <td class="nowrap"><b>${r.days}</b> hari</td><td>${r.logins}</td><td class="nowrap cell-sub">${ago(r.last_at)}</td>
+          <td class="right"><button type="button" class="btn sm" data-champ-cert="${r.rank}">Sertifikat</button></td></tr>`).join("")}</tbody></table></div>` : ""}
       ${(d.excluded || []).length ? `<div class="note warn mt"><b>Tidak ikut dihitung</b> karena berhasil masuk dari lebih dari ${MANY_PC} PC dalam 30 hari (kemungkinan akunnya dipinjamkan):
         ${d.excluded.map((x) => `<a href="#" data-member="${x.id}">${esc(x.name || x.email)}</a> (${x.devices_30d} PC)`).join(", ")}.</div>` : ""}
       <p class="help mt">Peringkat dihitung dari <b>jumlah hari aktif</b>, yaitu hari dengan minimal satu kali berhasil masuk ke launcher. Membuka launcher berkali-kali dalam sehari tetap dihitung satu hari.
@@ -1676,6 +1678,13 @@ Thank you for helping make Dzerofour better!` },
     $$("[data-champ-period]").forEach((b) => b.onclick = () => { champPeriod = b.dataset.champPeriod; rerender(true); });
     $$("[data-champ-region]").forEach((b) => b.onclick = () => { champRegion = b.dataset.champRegion; rerender(true); });
     $$("[data-congrats]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); const r = rank.find((x) => String(x.rank) === b.dataset.congrats); openWa(r.whatsapp, waText(r)); });
+    // Sertifikat Member Teraktif: periode, peringkat, dan hari aktif langsung terisi.
+    const certPeriod = champPeriod === "month" ? `${BULAN_PANJANG[Number(todayWib().slice(5, 7)) - 1]} ${todayWib().slice(0, 4)}` : champPeriod === "30d" ? "30 hari terakhir" : "sepanjang waktu";
+    $$("[data-champ-cert]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const r = rank.find((x) => String(x.rank) === b.dataset.champCert);
+      certIssue({ tpl: "MT", customerId: r.id, vars: { periode: certPeriod, peringkat: String(r.rank), hari_aktif: String(r.days) } });
+    });
     $$(".note a[data-member]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openMember(a.dataset.member); });
   }
 
@@ -1772,7 +1781,8 @@ Thank you for helping make Dzerofour better!` },
             <div class="row2"><label class="field"><span>WhatsApp</span><input type="text" name="whatsapp" value="${esc(m.whatsapp || "")}"></label>
             <label class="field"><span>Media sosial</span><input type="text" name="social" value="${esc(m.social || "")}"></label></div>
             <label class="field"><span>Catatan</span><textarea name="note" rows="2">${esc(m.note || "")}</textarea></label>
-            <div class="flex"><button class="btn" type="submit">Simpan</button>${m.whatsapp ? `<button class="btn ghost" type="button" data-wa="${esc(m.whatsapp)}">Chat WhatsApp</button>` : ""}</div>
+            <div class="flex"><button class="btn" type="submit">Simpan</button>${m.whatsapp ? `<button class="btn ghost" type="button" data-wa="${esc(m.whatsapp)}">Chat WhatsApp</button>` : ""}
+              <button class="btn ghost" type="button" data-give-cert>${ic("award")}Beri sertifikat</button></div>
           </form>
         </div>
 
@@ -1809,6 +1819,8 @@ Thank you for helping make Dzerofour better!` },
       </div>`;
 
     $$("[data-close]", dr).forEach((b) => b.onclick = closeDrawer);
+    const giveCert = $("[data-give-cert]", dr);
+    if (giveCert) giveCert.onclick = () => certIssue({ customerId: id });
     $$("[data-coupon-wa-m]", dr).forEach((b) => b.onclick = () => {
       const c = coupons.find((x) => x.id === Number(b.dataset.couponWaM));
       openWa(m.whatsapp, couponWaText({ ...c, whatsapp: m.whatsapp }, "info_kupon"));
@@ -2484,9 +2496,8 @@ Thank you for helping make Dzerofour better!` },
   }
 
   // ── Tim ─────────────────────────────────────────────────
-  const CERT_STATUS = { aktif: ["Aktif", "ok"], "tidak-aktif": ["Tidak aktif lagi", "warn"], dicabut: ["Dicabut", "danger"] };
   pages.tim = async () => {
-    const [all, certs] = await Promise.all([loadMembers(true), db.get("team_certificate_list", "revoked_at=is.null").catch(() => [])]);
+    const [all, certs] = await Promise.all([loadMembers(true), db.get("certificate_list", "template_code=eq.TT&revoked_at=is.null&order=id.desc").catch(() => [])]);
     const team = all.filter((m) => m.is_team);
     const certOf = (id) => certs.find((c) => c.customer_id === id);
     page().innerHTML = head("Tester Team", "Anggota Tester Team Dzerofour. Akses Exclusive Member tanpa batas dan tidak dihitung sebagai pemasukan.",
@@ -2495,23 +2506,37 @@ Thank you for helping make Dzerofour better!` },
         ${team.map((m) => { const c = certOf(m.id); return `<tr class="click" data-member="${m.id}"><td><div class="cell-main">${esc(m.name || "—")}</div><div class="cell-sub">${esc(m.email)}</div></td>
           <td>${m.has_access ? statusBadge(m) : `<span class="badge">Tidak aktif</span>`}</td><td>${accountBadge(m)}</td>
           <td class="cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td>
-          <td>${c ? `<div class="mono cell-sub">${esc(c.code)}</div><span class="badge ${CERT_STATUS[c.status]?.[1] || ""}">${esc(CERT_STATUS[c.status]?.[0] || c.status)}</span>
-              <button class="btn sm" data-cert="${m.id}">Sertifikat</button>`
-            : `<button class="btn sm" data-cert="${m.id}">Buat sertifikat</button>`}</td></tr>`; }).join("")}</tbody></table>`
+          <td>${c ? `<div class="mono cell-sub">${esc(c.code)}</div>${certSentBadge(c)} <button class="btn sm" data-cert-view="${c.id}">Lihat</button>`
+            : `<button class="btn sm" data-cert-new="${m.id}">Buat sertifikat</button>`}</td></tr>`; }).join("")}</tbody></table>`
         : empty("Belum ada anggota Tester Team")}</div>
-      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya; sertifikatnya otomatis berstatus <b>Tidak aktif lagi</b>.
-        Untuk menguji toolkit: buka namanya, lalu <b>Beri akses toolkit</b>. Cek keaslian sertifikat: <a href="${CERT_PAGE}" target="_blank" rel="noopener">${CERT_PAGE.replace(/^https:\/\//, "")}</a></p>`;
+      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya. Sertifikatnya tetap asli; cabut sertifikat hanya bila salah atau melanggar.
+        Untuk menguji toolkit: buka namanya, lalu <b>Beri akses toolkit</b>. Semua sertifikat ada di menu <a href="#sertifikat">Sertifikat</a>.</p>`;
     $("#add-team").onclick = async () => { if (await grantDialog("", "", true)) rerender(); };
-    $$("[data-cert]").forEach((b) => b.onclick = (e) => {
+    $$("[data-cert-view]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); certViewer(certs.find((c) => String(c.id) === b.dataset.certView)); });
+    $$("[data-cert-new]").forEach((b) => b.onclick = (e) => {
       e.stopPropagation();
-      const m = team.find((x) => x.id === b.dataset.cert), c = certOf(m.id);
-      return c ? certViewer(c, m) : certDialog(m, null);
+      const m = team.find((x) => x.id === b.dataset.certNew);
+      certIssue({ tpl: "TT", customerId: m.id, vars: { tanggal_gabung: m.member_since ? new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(m.member_since)) : "" } });
     });
   };
 
-  // ── Sertifikat Tester Team ──────────────────────────────
+  // ── Sertifikat ──────────────────────────────────────────
+  // Template berisi teks dengan isian {nama}, {tanggal}, dan isian lain yang diketik saat menerbitkan. Teks yang sudah diisi
+  // disimpan di sertifikatnya, jadi mengubah template tidak mengubah sertifikat yang sudah terbit.
   const CERT_PAGE = "https://priskojrmod.github.io/d04-admin/sertifikat/";
-  const certLink = (code) => `${CERT_PAGE}?kode=${encodeURIComponent(code)}`;
+  const certLink = (code) => `${CERT_PAGE}?k=${encodeURIComponent(code)}`;
+  const CERT_THEME = { gold: "Emas", tim: "Navy & peach (Tester Team)" };
+  const CERT_LANG = { id: "Indonesia", en: "English" };
+  // Isian yang dikenal: label, contoh, dan jenis kolomnya. Isian lain tampil dengan namanya sendiri.
+  const CERT_VARS = {
+    peran: ["Peran / gelar", "Contoh: Lead Tester, Kreator Konten"], username: ["Username (bila ada)", "Contoh: dickypandu (tanpa @)"],
+    tanggal_gabung: ["Bergabung sejak", "", "date"], periode: ["Periode", "Contoh: November 2026"], peringkat: ["Peringkat", "Contoh: 1"],
+    hari_aktif: ["Hari aktif", "Contoh: 30"],
+  };
+  const CERT_FIELDS = ["title", "subtitle", "intro", "chip", "body"];
+  const certVarsOf = (t) => [...new Set(CERT_FIELDS.map((k) => t[k] || "").join(" ").match(/\{(\w+)\}/g) || [])].map((x) => x.slice(1, -1)).filter((k) => k !== "nama" && k !== "tanggal");
+  const certSentBadge = (c) => (c.revoked_at ? `<span class="badge danger">Dicabut</span>`
+    : c.sent_at ? `<span class="badge ok" title="${esc(fmtDateTime(c.sent_at))}">Terkirim · ${c.sent_via === "email" ? "Email" : "WhatsApp"}</span>` : `<span class="badge warn">Belum dikirim</span>`);
   let certJs = null;
   // Pembuat gambar dimuat saat pertama dibutuhkan (sertifikat/render.js, juga dipakai halaman cek keaslian).
   const loadCertJs = () => certJs || (certJs = new Promise((ok, fail) => {
@@ -2519,77 +2544,273 @@ Thank you for helping make Dzerofour better!` },
     sc.src = `sertifikat/render.js?v=${BUILD}`; sc.onload = ok; sc.onerror = () => { certJs = null; fail(new Error("Pembuat sertifikat gagal dimuat. Periksa koneksi.")); };
     document.head.appendChild(sc);
   }));
-  async function certDialog(m, c) {
-    const v = (x) => (x == null ? "" : esc(x));
-    const joined = c?.joined_on || (m.member_since ? new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(m.member_since)) : todayWib());
+  const certFile = (c) => `Sertifikat ${c.code} ${c.full_name}`.replace(/[^\w .-]+/g, "").replace(/\s+/g, " ").trim();
+  const saveBlob = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const blobBase64 = (blob) => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = fail; r.readAsDataURL(blob); });
+
+  let certQuery = "";
+  const CERT_TABS = [["semua", "Diterbitkan"], ["belum", "Belum dikirim"], ["dicabut", "Dicabut"], ["template", "Template"]];
+  pages.sertifikat = async (tab = "semua") => {
+    const [certs, tpls] = await Promise.all([db.get("certificate_list", "order=id.desc"), db.get("certificate_templates", "order=sort.asc,id.asc")]);
+    S.certTemplates = tpls;
+    const inTab = (c) => (tab === "belum" ? !c.revoked_at && !c.sent_at : tab === "dicabut" ? !!c.revoked_at : !c.revoked_at);
+    const count = (k) => (k === "template" ? tpls.length : certs.filter((c) => (k === "belum" ? !c.revoked_at && !c.sent_at : k === "dicabut" ? !!c.revoked_at : !c.revoked_at)).length);
+    page().innerHTML = head("Sertifikat", "Sertifikat untuk Tester Team, member, klien toolkit, atau siapa pun. Bisa diunduh (PNG/PDF) dan dikirim lewat email atau WhatsApp.",
+      tab === "template" ? `<button class="btn primary" id="tpl-new">${ic("plus")}Template baru</button>` : `<button class="btn primary" id="cert-new">${ic("plus")}Terbitkan sertifikat</button>`)
+      + `<div class="tabs">${CERT_TABS.map(([k, l]) => `<button class="tab${k === tab ? " active" : ""}" data-go="sertifikat/${k}">${l}<span class="n">${count(k)}</span></button>`).join("")}</div>`
+      + (tab === "template" ? `<div class="cert-tpls">${tpls.map((t) => `<div class="card pad cert-tpl click${t.active ? "" : " off"}" data-tpl="${t.id}">
+          <div class="flex"><span class="cert-swatch ${t.theme === "tim" ? "tim" : "gold"}"></span><b>${esc(t.name)}</b><span class="spacer"></span><span class="mono cell-sub">${esc(t.code)}</span></div>
+          <div class="cert-tpl-title">${esc([t.title, t.subtitle].filter(Boolean).join(" "))}</div>
+          <p class="cell-sub" style="margin:6px 0 0">${esc(t.body || "—")}</p>
+          <div class="flex mt"><span class="badge">${esc(CERT_THEME[t.theme] || t.theme)}</span><span class="badge">${esc(CERT_LANG[t.lang] || t.lang)}</span>
+            ${t.active ? "" : `<span class="badge warn">Tidak dipakai</span>`}<span class="spacer"></span>
+            ${t.active ? `<button type="button" class="btn sm" data-tpl-use="${t.id}">Terbitkan</button>` : ""}</div></div>`).join("")}</div>
+          <p class="help mt">Isian yang bisa dipakai di teks: <b>{nama}</b> (nama penerima), <b>{tanggal}</b> (tanggal terbit), dan isian buatan sendiri seperti
+            <b>{peran}</b>, <b>{username}</b>, <b>{tanggal_gabung}</b>, <b>{periode}</b>, <b>{peringkat}</b>, <b>{hari_aktif}</b>. Isian selain nama dan tanggal diketik saat menerbitkan.
+            Mengubah template tidak mengubah sertifikat yang sudah terbit.</p>`
+        : `<div class="toolbar"><div class="search">${ic("search")}<input type="text" id="cert-search" inputmode="search" enterkeyhint="search" placeholder="Cari kode, nama, atau email" value="${esc(certQuery)}"></div></div>
+          <div id="cert-list"></div>
+          <p class="faint">Cek keaslian: <a href="${CERT_PAGE}" target="_blank" rel="noopener">${CERT_PAGE.replace(/^https:\/\//, "")}</a> (QR di setiap sertifikat menuju halaman ini).</p>`);
+    if (tab === "template") {
+      $("#tpl-new").onclick = () => certTemplateDialog(null);
+      $$("[data-tpl]").forEach((el) => el.onclick = () => certTemplateDialog(tpls.find((t) => String(t.id) === el.dataset.tpl)));
+      $$("[data-tpl-use]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); certIssue({ tpl: Number(b.dataset.tplUse) }); });
+      return;
+    }
+    $("#cert-new").onclick = () => certIssue({});
+    const draw = () => {
+      const q = certQuery.trim().toLowerCase();
+      const list = certs.filter(inTab).filter((c) => !q || [c.code, c.full_name, c.email_to, c.customer_name, c.template_name].join(" ").toLowerCase().includes(q));
+      $("#cert-list").innerHTML = list.length ? `<div class="card table-wrap"><table class="list"><thead><tr><th>Kode</th><th>Penerima</th><th>Template</th><th>Status</th><th></th></tr></thead><tbody>
+        ${list.map((c) => `<tr class="click" data-cert="${c.id}"><td><div class="mono cell-main">${esc(c.code)}</div><div class="cell-sub">${esc(fmtDay(c.issued_on, true))}</div></td>
+          <td><div class="cell-main">${esc(c.full_name)}${c.is_team ? ` <span class="badge info">Tim</span>` : ""}</div><div class="cell-sub">${esc(c.email_to || "Tanpa email")}</div></td>
+          <td>${esc(c.template_name || "—")}<div class="cell-sub">${esc(CERT_THEME[c.theme] || c.theme)}</div></td>
+          <td>${certSentBadge(c)}</td><td class="right"><button type="button" class="btn sm" data-cert-open="${c.id}">Lihat</button></td></tr>`).join("")}</tbody></table></div>`
+        : `<div class="card">${empty(q ? "Tidak ada yang cocok" : tab === "belum" ? "Semua sudah dikirim" : tab === "dicabut" ? "Tidak ada sertifikat dicabut" : "Belum ada sertifikat",
+          q ? "Coba kata kunci lain." : tab === "semua" ? "Tekan Terbitkan sertifikat untuk membuat yang pertama." : "")}</div>`;
+      $$("[data-cert]").forEach((el) => el.onclick = () => certViewer(certs.find((c) => String(c.id) === el.dataset.cert)));
+    };
+    draw();
+    $("#cert-search").addEventListener("input", debounce((e) => { certQuery = e.target.value; draw(); }, 150));
+  };
+
+  // Pratinjau sertifikat di dalam dialog (digambar ulang sebentar setelah isian berhenti diketik).
+  function certPreview(box) {
+    const canvas = document.createElement("canvas");
+    let pending = null, running = false;
+    const run = async () => {
+      if (running) return;
+      running = true;
+      try {
+        await loadCertJs();
+        while (pending) { const d = pending; pending = null; await window.D04Cert.draw(canvas, d, { scale: 1 }); }
+        if (!canvas.isConnected) { box.innerHTML = ""; box.appendChild(canvas); }
+      } catch (e) { box.innerHTML = `<div class="note danger">${esc(e.message || e)}</div>`; }
+      finally { running = false; if (pending) run(); }
+    };
+    return debounce((d) => { pending = d; run(); }, 200);
+  }
+
+  async function certTemplateDialog(t) {
+    const v = (x) => esc(x ?? "");
+    const isNew = !t;
+    t = t || { code: "", name: "", theme: "gold", lang: "id", title: "SERTIFIKAT", subtitle: "PENGHARGAAN", intro: "DENGAN BANGGA DIBERIKAN KEPADA", chip: "{peran}", body: "", active: true };
     const r = await modal({
-      title: c ? `Ubah sertifikat ${c.code}` : "Buat sertifikat Tester Team",
-      body: `<p class="muted" style="margin-top:0">${esc(m.email)}${c ? "" : ". Kode sertifikat dibuat otomatis (nomor berikutnya)."}</p>
-        <label class="field"><span>Nama lengkap</span><input type="text" name="full_name" maxlength="80" value="${v(c?.full_name || m.name)}">
-          <div class="help">Tertulis besar di sertifikat. Pastikan ejaannya benar.</div></label>
-        <div class="row2"><label class="field"><span>Username <em class="faint">(bila modder)</em></span><input type="text" name="username" maxlength="40" value="${v(c?.username)}" placeholder="Contoh: rizkymods"></label>
-        <label class="field"><span>Role di tim</span><input type="text" name="role" maxlength="40" value="${v(c?.role || "Beta Tester")}" list="cert-roles"></label></div>
-        <datalist id="cert-roles"><option value="Beta Tester"><option value="Lead Tester"><option value="Bug Hunter"><option value="Gameplay Tester"><option value="Graphic Tester"></datalist>
-        <label class="field"><span>Bergabung sejak</span><input type="date" name="joined_on" value="${v(joined)}" max="${todayWib()}"></label>`,
-      buttons: [{ label: "Batal", value: null }, { label: c ? "Simpan" : "Buat sertifikat", value: true, cls: "primary", submit: true,
-        validate: (d) => (d.full_name.trim().length < 2 ? "Isi nama lengkap." : d.role.trim().length < 2 ? "Isi role di tim." : !d.joined_on ? "Isi tanggal bergabung." : "") }],
+      title: isNew ? "Template sertifikat baru" : `Ubah template ${t.name}`, wide: true,
+      body: `<div class="cert-edit"><div>
+        <div class="row2"><label class="field"><span>Nama template</span><input type="text" name="name" maxlength="60" value="${v(t.name)}" placeholder="Contoh: Kreator Konten"></label>
+          <label class="field"><span>Kode</span><input type="text" name="code" maxlength="4" value="${v(t.code)}" placeholder="Contoh: KK" style="text-transform:uppercase">
+            <div class="help">2–4 huruf, dipakai di nomor sertifikat: D04-<b>KK</b>-2026-001.</div></label></div>
+        <div class="row2"><label class="field"><span>Warna</span><select name="theme">${Object.entries(CERT_THEME).map(([k, l]) => `<option value="${k}"${t.theme === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+          <label class="field"><span>Bahasa</span><select name="lang">${Object.entries(CERT_LANG).map(([k, l]) => `<option value="${k}"${t.lang === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
+            <div class="help">Untuk tanggal, label, dan email.</div></label></div>
+        ${certTextFields(t)}
+        <label class="choice"><input type="checkbox" name="active" value="1"${t.active ? " checked" : ""}><span>Dipakai (muncul saat menerbitkan)</span></label>
+      </div><div class="cert-preview"><p class="muted">Menyiapkan pratinjau…</p></div></div>`,
+      buttons: [{ label: "Batal", value: null }, { label: isNew ? "Buat template" : "Simpan", value: true, cls: "primary", submit: true,
+        validate: (d) => (!/^[A-Za-z]{2,4}$/.test(d.code.trim()) ? "Kode 2–4 huruf." : d.name.trim().length < 2 ? "Isi nama template." : d.title.trim().length < 2 ? "Isi judul." : "") }],
+      onOpen: (form) => {
+        const show = certPreview(form.querySelector(".cert-preview"));
+        const sample = { peran: "Peran", username: "username", tanggal_gabung: "1 Maret 2026", periode: "November 2026", peringkat: "1", hari_aktif: "30" };
+        const upd = () => { const d = Object.fromEntries(new FormData(form).entries());
+          show({ ...d, code: `D04-${(d.code || "XX").toUpperCase()}-${todayWib().slice(0, 4)}-001`, full_name: "Nama Penerima", issued_on: todayWib(), vars: sample }); };
+        form.addEventListener("input", upd); upd();
+      },
     });
     if (!r) return;
-    const res = await busy(null, () => db.rpc("team_certificate_save", { p: { customer_id: m.id, ...r.data } }));
-    if (!res) return;
-    toast(c ? "Sertifikat diperbarui." : `Sertifikat ${res.code} dibuat.`);
-    if (current.name === "tim") rerender(true);
-    certViewer({ ...res, status: "aktif" }, m);
+    const p = { ...r.data, id: t.id, active: r.data.active === "1" };
+    const res = await busy(null, () => db.rpc("certificate_template_save", { p }));
+    if (res) { toast(isNew ? `Template ${res.name} dibuat.` : "Template disimpan."); rerender(true); }
   }
-  async function certViewer(c, m) {
-    let theme = "gelap";
+  const certTextFields = (t) => `
+    <label class="field"><span>Judul</span><input type="text" name="title" maxlength="24" value="${esc(t.title || "")}"></label>
+    <div class="row2"><label class="field"><span>Subjudul</span><input type="text" name="subtitle" maxlength="40" value="${esc(t.subtitle || "")}"></label>
+      <label class="field"><span>Kalimat pengantar</span><input type="text" name="intro" maxlength="80" value="${esc(t.intro || "")}"></label></div>
+    <label class="field"><span>Label di bawah nama</span><input type="text" name="chip" maxlength="80" value="${esc(t.chip || "")}"></label>
+    <label class="field"><span>Paragraf</span><textarea name="body" rows="4" maxlength="420">${esc(t.body || "")}</textarea></label>`;
+
+  // Terbitkan sertifikat baru, atau ubah yang sudah ada (opt.cert).
+  // opt: { tpl: id atau kode template, customerId, vars, cert }
+  async function certIssue(opt = {}) {
+    const [members, tpls] = await busy(null, () => Promise.all([loadMembers(), S.certTemplates || db.get("certificate_templates", "order=sort.asc,id.asc")])) || [];
+    if (!tpls) return;
+    S.certTemplates = tpls;
+    const c = opt.cert || null;
+    const active = tpls.filter((t) => t.active || (c && t.id === c.template_id));
+    if (!active.length) return toast("Belum ada template yang dipakai. Buka Sertifikat → Template.", true);
+    let tpl = c ? tpls.find((t) => t.id === c.template_id) : active.find((t) => t.id === opt.tpl || t.code === opt.tpl);
+    if (!tpl) { const who = members.find((m) => m.id === opt.customerId); tpl = active.find((t) => t.code === (who?.is_team ? "TT" : "PH")) || active[0]; }
+    let person = members.find((m) => m.id === (c ? c.customer_id : opt.customerId)) || null;
+    const label = (m) => `${m.name || m.email} — ${m.email}`;
+    const varsInit = { ...(c?.vars || {}), ...(opt.vars || {}) };
+    const varField = (k, lang) => {
+      const [l, hint, type] = CERT_VARS[k] || [k.replace(/_/g, " "), ""];
+      let val = varsInit[k] ?? "";
+      if (k === "peran" && !val && person?.is_team) val = "Beta Tester";
+      if (k === "username" && val) val = String(val).replace(/^@/, "");
+      if (type === "date") {
+        const iso = /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : "";
+        return `<label class="field"><span>${esc(l)}</span><input type="date" name="v_${k}" value="${esc(iso)}" max="${todayWib()}" data-lang="${lang}"></label>`;
+      }
+      return `<label class="field"><span>${esc(l)}</span><input type="text" name="v_${k}" maxlength="60" value="${esc(val)}" placeholder="${esc(hint)}"></label>`;
+    };
+    const varsBlock = (t) => { const ks = certVarsOf(t); return ks.length ? `<div class="cert-vars">${ks.map((k) => varField(k, t.lang)).join("")}</div>` : ""; };
+    const readVars = (form) => {
+      const out = {};
+      form.querySelectorAll("[name^=v_]").forEach((i) => {
+        const k = i.name.slice(2);
+        out[k] = i.type === "date" ? (i.value || "") : i.value.trim().replace(k === "username" ? /^@/ : /$^/, "");
+      });
+      return out;
+    };
+    // Isian tanggal ditulis sesuai bahasa sertifikat (1 Maret 2026 / 1 March 2026).
+    const shown = (vars, lang) => Object.fromEntries(Object.entries(vars).map(([k, x]) => [k, /^\d{4}-\d{2}-\d{2}$/.test(x) ? window.D04Cert.tgl(x, lang) : x]));
+    await loadCertJs().catch((e) => toast(e.message, true));
+    if (!window.D04Cert) return;
+
+    const r = await modal({
+      title: c ? `Ubah sertifikat ${c.code}` : "Terbitkan sertifikat", wide: true,
+      body: `<div class="cert-edit"><div>
+        <label class="field"><span>Template</span>${c ? `<input type="text" value="${esc(tpl.name)}" disabled>`
+          : `<select name="template_id">${active.map((t) => `<option value="${t.id}"${t.id === tpl.id ? " selected" : ""}>${esc(t.name)} (${esc(t.code)})</option>`).join("")}</select>`}</label>
+        <label class="field"><span>Penerima</span><input type="text" name="who" list="cert-people" autocomplete="off" value="${esc(person ? label(person) : "")}"
+            placeholder="Cari member, klien, atau anggota tim; kosongkan untuk orang lain">
+          <datalist id="cert-people">${members.map((m) => `<option value="${esc(label(m))}">`).join("")}</datalist>
+          <div class="help" data-who-note></div></label>
+        <div class="row2"><label class="field"><span>Nama di sertifikat</span><input type="text" name="full_name" maxlength="60" value="${esc(c?.full_name || person?.name || "")}">
+            <div class="help">Tertulis besar. Pastikan ejaannya benar.</div></label>
+          <label class="field" data-email-field><span>Email penerima <em class="faint">(untuk dikirimi)</em></span><input type="email" name="email" maxlength="120" value="${esc(c && !c.customer_id ? c.email || "" : "")}"></label></div>
+        <div data-vars>${c ? "" : varsBlock(tpl)}</div>
+        <label class="field"><span>Tanggal terbit</span><input type="date" name="issued_on" value="${esc(c?.issued_on || todayWib())}" max="${todayWib()}"></label>
+        <details class="cert-more"${c ? " open" : ""}><summary>Ubah teks sertifikat ini</summary><div data-texts>${certTextFields(c || tpl)}</div>
+          <p class="help">${c ? "Teks yang sudah terisi." : "Isian dalam kurung kurawal diganti otomatis."} Perubahan di sini hanya untuk sertifikat ini.</p></details>
+      </div><div class="cert-preview"><p class="muted">Menyiapkan pratinjau…</p></div></div>`,
+      buttons: [{ label: "Batal", value: null }, { label: c ? "Simpan" : "Terbitkan", value: true, cls: "primary", submit: true,
+        validate: (d) => (d.full_name.trim().length < 2 ? "Isi nama di sertifikat." : d.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email.trim()) ? "Email tidak valid." : d.title.trim().length < 2 ? "Isi judul." : "") }],
+      onOpen: (form) => {
+        const show = certPreview(form.querySelector(".cert-preview"));
+        const note = form.querySelector("[data-who-note]"), emailField = form.querySelector("[data-email-field]");
+        const syncWho = () => {
+          const val = form.who.value.trim();
+          const m = members.find((x) => label(x) === val);
+          if (m !== person && m) { if (!form.full_name.value.trim() || form.full_name.value === person?.name) form.full_name.value = m.name || ""; }
+          person = m || null;
+          emailField.hidden = !!person;
+          note.innerHTML = person ? `Terhubung ke ${person.is_team ? "anggota tim" : "member/klien"} <b>${esc(person.email)}</b>${person.whatsapp ? " (punya WhatsApp)" : ""}.`
+            : val ? "Tidak cocok dengan siapa pun: dianggap orang lain. Isi nama dan email di bawah." : "Orang lain (bukan member): isi nama dan email di bawah.";
+        };
+        const upd = () => {
+          const d = Object.fromEntries(new FormData(form).entries());
+          const t = c || tpls.find((x) => String(x.id) === d.template_id) || tpl;
+          show({ ...d, code: c?.code || `D04-${t.code}-${(d.issued_on || todayWib()).slice(0, 4)}-•••`, theme: t.theme, lang: t.lang, vars: shown(readVars(form), t.lang) });
+        };
+        if (!c) form.template_id.onchange = () => {
+          const t = tpls.find((x) => String(x.id) === form.template_id.value);
+          Object.assign(varsInit, readVars(form));
+          form.querySelector("[data-vars]").innerHTML = varsBlock(t);
+          form.querySelector("[data-texts]").innerHTML = certTextFields(t);
+          upd();
+        };
+        form.who.addEventListener("change", () => { syncWho(); upd(); });
+        form.who.addEventListener("input", syncWho);
+        form.addEventListener("input", upd);
+        syncWho(); upd();
+      },
+    });
+    if (!r) return;
+    const d = r.data, form = r.form;
+    const t = c || tpls.find((x) => String(x.id) === d.template_id) || tpl;
+    const vars = readVars(form), filled = shown(vars, t.lang);
+    const fillAll = (x) => window.D04Cert.fill(x, { ...filled, nama: d.full_name.trim(), tanggal: window.D04Cert.tgl(d.issued_on || todayWib(), t.lang) });
+    const p = { full_name: d.full_name, issued_on: d.issued_on || todayWib(), vars: c ? c.vars : vars };
+    CERT_FIELDS.forEach((k) => { p[k] = fillAll(d[k] || ""); });
+    if (c) p.id = c.id; else p.template_id = Number(d.template_id);
+    if (person) p.customer_id = person.id; else { p.customer_id = null; p.email = d.email.trim(); }
+    const res = await busy(null, () => db.rpc("certificate_save", { p }));
+    if (!res) return;
+    toast(c ? "Sertifikat diperbarui." : `Sertifikat ${res.code} terbit.`);
+    const fresh = (await db.get("certificate_list", `id=eq.${res.id}`).catch(() => []))[0];
+    if (["sertifikat", "tim"].includes(current.name)) rerender(true);
+    if (fresh) certViewer(fresh);
+  }
+
+  async function certViewer(c) {
+    if (!c) return;
     const canvas = document.createElement("canvas");
-    const draw = async () => { await loadCertJs(); await window.D04Cert.draw(canvas, c, { theme, scale: 2 }); };
-    const fileName = `Sertifikat ${c.code} ${c.full_name}`.replace(/[^\w .-]+/g, "").trim();
+    const off = !!c.revoked_at, title = [c.title, c.subtitle].filter(Boolean).join(" ");
     const r = await modal({
       title: `Sertifikat ${c.code}`, wide: true,
-      body: `<div class="cert-preview"><p class="muted">Menyiapkan gambar…</p></div>
-        <div class="flex mt"><div class="seg" role="group" aria-label="Warna"><button type="button" class="on" data-ct="gelap">Gelap (digital)</button><button type="button" data-ct="krem">Krem (cetak)</button></div>
-          <span class="badge ${CERT_STATUS[c.status]?.[1] || ""}">${esc(CERT_STATUS[c.status]?.[0] || c.status || "")}</span></div>
-        <div class="flex mt"><button type="button" class="btn primary" data-cx="png">${ic("download")}Unduh PNG</button><button type="button" class="btn" data-cx="pdf">${ic("download")}PDF / Cetak</button>
-          ${m.whatsapp ? `<button type="button" class="btn wa" data-cx="wa">Kirim lewat WhatsApp</button>` : ""}<button type="button" class="btn ghost" data-cx="copy">Salin link cek</button></div>
-        <p class="help">Kirim PNG lewat WhatsApp: unduh dulu, lalu lampirkan gambarnya di chat (tombol WhatsApp membuka pesan berisi kode dan link cek keaslian).</p>`,
-      buttons: [{ label: "Tutup", value: null }, { label: "Ubah data", value: "edit" }, { label: "Cabut sertifikat", value: "revoke", cls: "danger" }],
+      body: `<div class="cert-view"><div class="cert-preview"><p class="muted">Menyiapkan gambar…</p></div><div>
+        <div class="cell-main">${esc(c.full_name)}</div>
+        <div class="cell-sub">${esc(c.template_name || "")} · ${esc(fmtDay(c.issued_on, true))}</div>
+        <div class="cell-sub">${c.customer_id ? `<a href="#" data-cx="member">${esc(c.email_to || "Lihat member")}</a>` : esc(c.email_to || "Tanpa email")}</div>
+        <div class="flex mt" data-sent>${certSentBadge(c)}${c.sent_at ? `<span class="cell-sub">${esc(ago(c.sent_at))}</span>` : ""}</div>
+        ${off ? `<div class="note danger mt">Dicabut ${esc(fmtDate(c.revoked_at))}${c.revoke_reason ? `: ${esc(c.revoke_reason)}` : ""}. Halaman cek menampilkan <b>Dicabut</b>.</div>` : ""}
+        <div class="cert-actions mt">
+          <button type="button" class="btn" data-cx="png">${ic("download")}Unduh PNG</button><button type="button" class="btn" data-cx="pdf">${ic("download")}Unduh PDF</button>
+          ${off ? "" : `${c.email_to ? `<button type="button" class="btn primary" data-cx="email">Kirim lewat Email</button>` : ""}
+          ${c.whatsapp ? `<button type="button" class="btn wa" data-cx="wa">Kirim lewat WhatsApp</button>` : ""}`}
+          <button type="button" class="btn ghost" data-cx="copy">Salin link cek</button></div>
+        ${off ? "" : `<p class="help">${c.email_to ? "Email berisi PDF sertifikat dan link cek keaslian. " : "Penerima ini belum punya email; tekan Ubah untuk menambahkannya. "}
+          ${c.whatsapp ? "WhatsApp berisi link untuk melihat dan mengunduh sertifikatnya; gambarnya boleh dilampirkan juga." : ""}</p>`}
+      </div></div>`,
+      buttons: [{ label: "Tutup", value: null }].concat(off ? [] : [{ label: "Ubah", value: "edit" }, { label: "Cabut", value: "revoke", cls: "danger" }]),
       onOpen: async (form) => {
         const box = form.querySelector(".cert-preview");
-        try { await draw(); box.innerHTML = ""; canvas.style.width = "100%"; canvas.style.height = "auto"; canvas.style.borderRadius = "10px"; box.appendChild(canvas); }
+        try { await loadCertJs(); await window.D04Cert.draw(canvas, c, { scale: 1.5 }); box.innerHTML = ""; box.appendChild(canvas); }
         catch (e) { box.innerHTML = `<div class="note danger">${esc(e.message || e)}</div>`; }
-        form.querySelectorAll("[data-ct]").forEach((b) => b.onclick = async () => {
-          theme = b.dataset.ct;
-          form.querySelectorAll("[data-ct]").forEach((x) => x.classList.toggle("on", x === b));
-          await draw();
-        });
-        form.querySelectorAll("[data-cx]").forEach((b) => b.onclick = async () => {
+        const sent = (via) => {
+          Object.assign(c, { sent_at: new Date().toISOString(), sent_via: via });
+          form.querySelector("[data-sent]").innerHTML = `${certSentBadge(c)}<span class="cell-sub">baru saja</span>`;
+          if (["sertifikat", "tim"].includes(current.name)) rerender(true);
+        };
+        form.querySelectorAll("[data-cx]").forEach((b) => b.onclick = async (e) => {
+          e.preventDefault();
           const act = b.dataset.cx;
-          if (act === "png") {
-            canvas.toBlob((blob) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${fileName}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }, "image/png");
-          } else if (act === "pdf") {
-            const w = window.open("", "_blank");
-            if (!w) return toast("Izinkan pop-up untuk membuka halaman cetak.", true);
-            w.document.write(`<!DOCTYPE html><html><head><title>${esc(fileName)}</title><style>@page{size:A4 landscape;margin:0}html,body{margin:0;background:#888}
-              img{display:block;width:297mm;height:210mm;margin:0 auto}.bar{position:fixed;top:10px;right:10px}@media print{.bar{display:none}body{background:none}}</style></head>
-              <body><div class="bar"><button onclick="print()">Cetak / Simpan PDF</button></div><img src="${canvas.toDataURL("image/png")}" onload="setTimeout(function(){print()},300)"></body></html>`);
-            w.document.close();
+          if (act === "png") await busy(b, async () => saveBlob(await window.D04Cert.png(c), `${certFile(c)}.png`));
+          else if (act === "pdf") await busy(b, async () => saveBlob(await window.D04Cert.pdf(c), `${certFile(c)}.pdf`));
+          else if (act === "copy") copy(certLink(c.code));
+          else if (act === "member") { form.querySelector('[data-i="0"]').click(); openMember(c.customer_id); }
+          else if (act === "email") {
+            if (c.sent_via === "email" && !(await confirmBox("Kirim ulang email?", `Sertifikat ini sudah dikirim lewat email ${esc(ago(c.sent_at))}. Kirim lagi ke <b>${esc(c.email_to)}</b>?`, "Kirim ulang"))) return;
+            const res = await busy(b, async () => db.fn("admin-account", { action: "certificate_send", id: c.id, pdf: await blobBase64(await window.D04Cert.pdf(c)) }));
+            if (res?.ok) { toast(`Sertifikat terkirim ke ${res.to}.`); sent("email"); }
           } else if (act === "wa") {
-            const lang = langOf(m.region);
-            openWa(m.whatsapp, tpl("kirim_sertifikat", { nama: c.full_name, role: c.role, kode_sertifikat: c.code, link_sertifikat: certLink(c.code) }, lang));
-          } else if (act === "copy") copy(certLink(c.code));
+            const ok = openWa(c.whatsapp, tpl("kirim_sertifikat", { nama: c.full_name, judul: title, role: window.D04Cert.fill(c.chip, {}), kode_sertifikat: c.code, link_sertifikat: certLink(c.code) }, c.lang === "en" ? "en" : "id"));
+            if (ok !== false && await busy(null, () => db.rpc("certificate_mark_sent", { p_id: c.id }).then(() => true))) sent("whatsapp");
+          }
         });
       },
     });
-    if (r?.value === "edit") return certDialog(m, c);
+    if (r?.value === "edit") return certIssue({ cert: c });
     if (r?.value === "revoke") {
       const x = await modal({ title: `Cabut sertifikat ${c.code}?`,
-        body: `<p>Halaman cek keaslian akan menampilkan <b>Tidak aktif lagi</b>. Anggota yang keluar dari tim sebenarnya sudah otomatis tidak aktif; cabut bila sertifikatnya salah atau perlu diganti.</p>
+        body: `<p>Halaman cek keaslian akan menampilkan <b>Dicabut</b> dan gambarnya tidak bisa diunduh lagi. Cabut bila sertifikatnya salah atau penerimanya melanggar.
+          Untuk membetulkan salah ketik, lebih baik pakai <b>Ubah</b> (kodenya tetap).</p>
           <label class="field"><span>Alasan</span><input type="text" name="reason" maxlength="200" placeholder="Contoh: salah nama, diganti sertifikat baru"></label>`,
         buttons: [{ label: "Batal", value: null }, { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (d) => (d.reason.trim() ? "" : "Isi alasannya.") }] });
       if (!x) return;
-      if (await busy(null, () => db.rpc("team_certificate_revoke", { p_id: c.id, p_reason: x.data.reason }).then(() => true))) { toast("Sertifikat dicabut."); rerender(true); }
+      if (await busy(null, () => db.rpc("certificate_revoke", { p_id: c.id, p_reason: x.data.reason }).then(() => true))) { toast("Sertifikat dicabut."); rerender(true); }
     }
   }
 
@@ -2612,7 +2833,8 @@ Thank you for helping make Dzerofour better!` },
     "laporan.baru": "Mengembalikan laporan ke Baru", "laporan.kabari": "Mengabari pelapor bug",
     "kupon.kirim": "Mengirim email kupon", "kupon.berakhir-kirim": "Mengirim email kupon berakhir", "kupon.pasang": "Memasang kupon di order",
     "kupon.lepas": "Melepas kupon dari order", "kupon.event-baru": "Membuat event kupon", "kupon.event-ubah": "Mengubah event kupon",
-    "sertifikat.terbit": "Menerbitkan sertifikat Tester Team", "sertifikat.ubah": "Mengubah sertifikat", "sertifikat.cabut": "Mencabut sertifikat",
+    "sertifikat.terbit": "Menerbitkan sertifikat", "sertifikat.ubah": "Mengubah sertifikat", "sertifikat.cabut": "Mencabut sertifikat",
+    "sertifikat.template": "Menyimpan template sertifikat", "sertifikat.kirim-email": "Mengirim sertifikat lewat email", "sertifikat.kirim-whatsapp": "Mengirim sertifikat lewat WhatsApp",
     "toolkit.versi-aktif": "Menyalakan versi aplikasi toolkit", "toolkit.versi-mati": "Mematikan versi aplikasi toolkit",
   };
   // Aktivitas: satu kegiatan dua baris ("Rina menyetujui order …" + jam · rincian), dikelompokkan per hari,
@@ -2869,12 +3091,15 @@ Thank you for helping make Dzerofour better!` },
       ${q("Keuangan: Tutup Bulan dan Rekap Omset", `<p>Mulai tanggal 1, buka <b>Keuangan → Rekap Omset</b> untuk bulan lalu. Pastikan semua akun sudah direkonsiliasi, isi kurs USD ke IDR (misalnya kurs tengah Bank Indonesia hari terakhir bulan itu), lalu tekan <b>Tutup Bulan</b>. Rekap dibekukan dan bisa diunduh sebagai PDF atau Excel. Transaksi bulan itu tidak bisa diubah lagi; kesalahan yang ditemukan kemudian dicatat sebagai koreksi di bulan berjalan.</p>`)}
       ${q("Keuangan: Tutup Buku akhir tahun", `<p>Setelah Desember ditutup, pemilik membuka <b>Keuangan → Tutup Buku</b>, memeriksa Laporan Tahunan, lalu menekan <b>Tutup Buku</b>. Saldo akhir tiap akun otomatis menjadi saldo awal tahun berikutnya.</p>`)}
       ${q("Keuangan: omset per lini (Membership dan Toolkit)", `<p><b>Ringkasan</b>, <b>Rekap Omset</b>, dan <b>Tutup Buku</b> memisahkan omset bersih <b>Membership</b> dan <b>Toolkit</b> (order dikurangi potongan biaya dan refund, menurut produknya). Pemasukan lain seperti sponsor tidak masuk lini mana pun. Tabel <b>Toolkit per produk</b> menunjukkan jumlah terjual tiap toolkit, dan baris <b>Diskon kupon</b> menunjukkan berapa omset yang diberikan sebagai potongan kupon. Semuanya ikut terunduh di PDF dan Excel.</p>`)}
-      ${q("Sertifikat Tester Team", `<ol>
-        <li>Buka <b>Tester Team</b>. Kolom <b>Sertifikat</b> menunjukkan siapa yang sudah punya.</li>
-        <li>Klik <b>Buat sertifikat</b> pada anggota tim (atas arahan pemilik), periksa nama, username, peran, dan tanggal bergabung, lalu simpan. Kodenya otomatis, misalnya <span class="mono">D04-TT-2026-001</span>.</li>
-        <li>Di jendela sertifikat: pilih tema <b>Gelap</b> (untuk dikirim digital) atau <b>Krem</b> (untuk dicetak), lalu <b>Unduh PNG</b> atau <b>PDF / Cetak</b>. Tombol <b>Kirim lewat WhatsApp</b> menyiapkan pesan berisi link cek keaslian.</li>
-        <li>Siapa saja bisa mengecek keaslian lewat link cek (tombol <b>Salin link cek</b>) dengan memasukkan kodenya. Email dan nomor WA tidak pernah ditampilkan.</li>
-        <li>Anggota keluar dari tim atau melanggar: klik <b>Cabut sertifikat</b> dan tulis alasannya. Halaman cek langsung menampilkan <b>Tidak aktif lagi</b> (alasannya tidak ditampilkan).</li></ol>`)}
+      ${q("Sertifikat: menerbitkan dan mengirim", `<ol>
+        <li>Buka <b>Sertifikat</b>, tekan <b>Terbitkan sertifikat</b>. Bisa juga dari <b>Tester Team</b> (Buat sertifikat), <b>Membership → Juara teraktif</b> (Beri sertifikat), atau detail member (Beri sertifikat): isiannya langsung terisi.</li>
+        <li>Pilih template dan penerima. Penerima boleh member, klien toolkit, anggota tim, atau orang lain (kosongkan kolom cari, lalu isi nama dan email).</li>
+        <li>Periksa nama, isian seperti peran atau periode, dan pratinjaunya. Teks bisa diubah khusus untuk sertifikat ini lewat <b>Ubah teks sertifikat ini</b>. Tekan <b>Terbitkan</b>; kodenya otomatis, misalnya <span class="mono">D04-TT-2026-001</span>.</li>
+        <li>Di jendela sertifikat: <b>Kirim lewat Email</b> (PDF terlampir dan link cek), <b>Kirim lewat WhatsApp</b> (link untuk melihat dan mengunduh), atau <b>Unduh PNG/PDF</b>. Status <b>Terkirim</b> tercatat.</li>
+        <li>QR di sertifikat membuka halaman cek keaslian. Email dan nomor WA penerima tidak pernah ditampilkan.</li>
+        <li>Salah ketik: tekan <b>Ubah</b> (kode tetap). Sertifikat salah orang atau penerimanya melanggar: tekan <b>Cabut</b> dan tulis alasannya; halaman cek menampilkan <b>Dicabut</b>.</li></ol>`)}
+      ${q("Sertifikat: mengatur template", `<p>Buka <b>Sertifikat → Template</b>. Setiap template punya kode (huruf di nomor sertifikat), warna (<b>Emas</b> untuk member, klien, dan umum; <b>Navy &amp; peach</b> untuk Tester Team), bahasa, judul, kalimat, dan paragraf.
+        Pakai isian <b>{nama}</b>, <b>{tanggal}</b>, atau buat isian sendiri seperti <b>{peran}</b> dan <b>{periode}</b>; isian itu diketik saat menerbitkan. Mengubah template tidak mengubah sertifikat yang sudah terbit. Matikan <b>Dipakai</b> untuk menyembunyikan template lama.</p>`)}
       ${q("Login aplikasi toolkit", `<p>Aplikasi toolkit (misalnya PES Face Toolkit) login dengan email dan password yang sama dengan launcher, dan hanya terbuka bila orangnya punya toolkit itu. Satu akun aktif di satu PC per toolkit. Riwayatnya ada di detail orang, bagian <b>Aplikasi toolkit</b>. Versi aplikasi didaftarkan pemilik; di <b>Produk &amp; Harga → Login aplikasi toolkit</b> pemilik bisa mematikan versi lama.</p>`)}
       ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, ambil screenshot layarnya (di HP: tombol power + volume bawah; di laptop: <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
       ${q("Pasang panel di layar utama HP", `<p>Buka panel di Chrome HP, ketuk menu <b>⋮</b> di kanan atas, lalu pilih <b>Tambahkan ke layar utama</b> (atau <b>Instal aplikasi</b>). Ikon D04 Admin muncul di layar HP dan terbuka seperti aplikasi.</p>`)}
@@ -2961,7 +3186,7 @@ Thank you for helping make Dzerofour better!` },
   // ════════════════════════════════════════════════════════ versi baru
   // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
   // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
-  const BUILD = "2026-12-09d";
+  const BUILD = "2026-12-09e";
   let updateShown = false;
   async function checkVersion() {
     if (updateShown || document.hidden) return;

@@ -653,5 +653,26 @@ pre.tpl-preview { font-family: inherit; font-size: 14px; }
 .coupon-camp details summary { cursor: pointer; font-size: 14px; }
 .coupon-camp .note.flex { flex-wrap: wrap; }
 .coupon-camp .note.flex .grow { min-width: 200px; }
-.cert-preview { min-height: 120px; display: grid; place-items: center; background: var(--gray-soft); border-radius: 12px; overflow: hidden; }
-.cert-preview canvas { display: block; }
+/* Sertifikat v2 (013): pratinjau tegak di samping isian */
+.cert-preview { min-height: 160px; display: grid; place-items: center; background: var(--gray-soft); border-radius: 12px; overflow: hidden; align-self: start; }
+.cert-preview canvas { display: block; width: 100%; height: auto; }
+.modal.wide:has(.cert-edit), .modal.wide:has(.cert-view) { max-width: 980px; }
+.cert-edit { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; }
+.cert-edit .cert-preview { position: sticky; top: 0; }
+.cert-vars { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.cert-more { margin: 4px 0 8px; }
+.cert-more summary { cursor: pointer; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.cert-view { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 20px; align-items: start; }
+.cert-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cert-tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.cert-tpl.off { opacity: .6; }
+.cert-tpl-title { margin-top: 8px; font-weight: 700; letter-spacing: .04em; font-size: 14px; }
+.cert-swatch { width: 22px; height: 22px; border-radius: 7px; flex: none; }
+.cert-swatch.gold { background: linear-gradient(135deg, #fbe9a6, #c08f2e 55%, #1b1710 56%); }
+.cert-swatch.tim { background: linear-gradient(135deg, #F5D8C2 50%, #12182B 51%); }
+@media (max-width: 760px) {
+  .cert-edit, .cert-view { grid-template-columns: 1fr; }
+  .cert-edit .cert-preview { position: static; order: -1; max-width: 260px; justify-self: center; width: 100%; }
+  .cert-view .cert-preview { max-width: 300px; justify-self: center; width: 100%; }
+  .cert-vars { grid-template-columns: 1fr; }
+}
