@@ -191,12 +191,12 @@
     return out;
   }
 
-  // Admin melampirkan bukti yang dikirim member lewat WhatsApp: unggah ke manual/<id order>/ lalu tempel ke order.
-  async function uploadProof(orderId, file) {
+  // Mengunggah satu gambar ke bucket proofs di folder tertentu (manual/<id order>/ atau fin/<bulan>/). Mengembalikan path-nya.
+  async function uploadImage(folder, file) {
     const blob = await shrinkImage(file);
     if (blob.size > MAX_PROOF) throw new ApiError("Gambar terlalu besar (maks. 8 MB).");
     const type = WEB_IMAGE.includes(blob.type) ? blob.type : "image/jpeg";
-    const path = `manual/${orderId}/${Date.now()}.${type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg"}`;
+    const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg"}`;
     if (!session) throw new ApiError("Silakan masuk dulu.");
     if (session.expires_at * 1000 - Date.now() < 60_000) await refresh();
     const res = await call(`${BASE}/storage/v1/object/proofs/${path}`, {
@@ -204,6 +204,12 @@
       headers: { apikey: KEY, Authorization: "Bearer " + session.access_token, "Content-Type": type, "x-upsert": "false" },
     });
     if (!res.ok) throw new ApiError(friendly(await res.json().catch(() => ({})), res.status));
+    return path;
+  }
+
+  // Admin melampirkan bukti yang dikirim member lewat WhatsApp: unggah ke manual/<id order>/ lalu tempel ke order.
+  async function uploadProof(orderId, file) {
+    const path = await uploadImage(`manual/${orderId}`, file);
     return db.rpc("attach_proof", { p_order: orderId, p_path: path });
   }
 
@@ -314,6 +320,7 @@
 
   async function loadDash() {
     S.dash = await db.rpc("dashboard");
+    S.dash.fin_todo = (S.dash.fin_unclosed ? 1 : 0) + Number(S.dash.fin_recurring_due || 0);
     $$("[data-count]").forEach((el) => {
       const n = Number(S.dash[el.dataset.count] || 0);
       el.textContent = n; el.classList.toggle("zero", n === 0);
@@ -400,23 +407,28 @@
   function go(name, arg = "") { location.hash = arg ? `${name}/${arg}` : name; }
 
   async function route() {
-    const [name, arg = ""] = (location.hash.replace(/^#/, "") || "beranda").split("/");
+    const [name, ...rest] = (location.hash.replace(/^#/, "") || "beranda").split("/");
+    const arg = rest.join("/");
     const fn = pages[name] || pages.beranda;
     current = { name: pages[name] ? name : "beranda", arg: decodeURIComponent(arg) };
     $$(".nav, .tabbar [data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === current.name));
     $(".tabbar [data-more]").classList.toggle("active", !TABBAR.includes(current.name));
+    $$(".nav[data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === current.name || (b.dataset.go === "keuangan" && current.name === "pemasukan")));
     page().innerHTML = `<div class="loading">Memuat…</div>`;
     removeDrawer();
     closeSheet();
     try { await fn(current.arg || undefined); applyTheme(); }
     catch (e) { page().innerHTML = `<div class="note danger">${esc(e.message || e)}</div>`; }
-    page().scrollTop = 0; window.scrollTo(0, 0);
+    if (!keepScroll) { page().scrollTop = 0; window.scrollTo(0, 0); }
+    keepScroll = false;
   }
-  const rerender = () => route();
+  let keepScroll = false;
+  // Menggambar ulang halaman yang sama. keep = posisi gulir dipertahankan (mis. setelah mencentang baris).
+  const rerender = (keep) => { keepScroll = !!keep; return route(); };
 
   // ── Menu bawah (HP) & tema ──────────────────────────────
   const TABBAR = ["beranda", "order", "member", "pengingat"];
-  const MORE = [["pemasukan", "Pemasukan", "chart"], ["produk", "Produk & Harga", "box"], ["tim", "Tim", "star"],
+  const MORE = [["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tim", "star"],
     ["aktivitas", "Aktivitas", "list"], ["pengaturan", "Pengaturan", "sliders"], ["bantuan", "Bantuan", "help"]];
 
   const THEME_KEY = "d04admin.theme";
@@ -479,12 +491,21 @@
   // ── Beranda ─────────────────────────────────────────────
   pages.beranda = async () => {
     const d = await loadDash();
-    const inc = (o) => ["IDR", "USD"].filter((c) => o?.[c]).map((c) => money(c, o[c])).join("<br>") || "Rp 0";
+    // Omset bersih 30 hari: Nasional + Internasional × kurs terakhir (perkiraan).
+    const rate = Number(d.fin_rate) || 0;
+    const netOf = (o, c) => Number(o?.[c]?.net || 0);
+    const mixed = (o) => netOf(o, "IDR") + netOf(o, "USD") * rate;
+    const usdNow = netOf(d.fin_30d, "USD");
+    const omsetMain = rate || !usdNow ? money("IDR", mixed(d.fin_30d)) : `${money("IDR", netOf(d.fin_30d, "IDR"))}<br>${money("USD", usdNow)}`;
+    const prev = mixed(d.fin_30d_prev), now = mixed(d.fin_30d);
+    const trend = (rate || !usdNow) && prev > 0 ? Math.round((now - prev) / prev * 100) : null;
     const todo = [];
     if (d.orders_pending) todo.push([`Periksa <b>${d.orders_pending}</b> order baru`, "order", "Buka Order"]);
     if (d.orders_no_proof) todo.push([`Tagih bukti bayar dari <b>${d.orders_no_proof}</b> order`, "order/tanpa-bukti", "Tagih"]);
     if (d.accounts_unsent) todo.push([`Kirim data login ke <b>${d.accounts_unsent}</b> member`, "member/belum-kirim", "Buka Member"]);
     if (d.reminders_wa) todo.push([`Kirim <b>${d.reminders_wa}</b> pengingat lewat WhatsApp`, "pengingat", "Buka Pengingat"]);
+    if (d.fin_unclosed) todo.push([`Tutup bulan <b>${BULAN_PANJANG[Number(d.fin_unclosed.slice(5)) - 1]} ${d.fin_unclosed.slice(0, 4)}</b> di Keuangan`, `keuangan/rekap/${d.fin_unclosed}`, "Buka Rekap"]);
+    if (d.fin_recurring_due) todo.push([`Catat <b>${d.fin_recurring_due}</b> pengeluaran rutin yang jatuh tempo`, "keuangan", "Buka Keuangan"]);
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric" }).format(new Date()));
     const greet = hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam";
     const form = setting("form_url");
@@ -495,7 +516,8 @@
         <div class="card stat link" data-go="member/aktif"><div class="label">Member aktif</div><div class="value">${d.members_active}</div><div class="hint">tidak termasuk tim (${d.team})</div></div>
         <div class="card stat link" data-go="member/segera"><div class="label">Segera habis</div><div class="value">${d.members_expiring}</div><div class="hint">dalam 30 hari</div></div>
         <div class="card stat link" data-go="member/habis"><div class="label">Baru habis</div><div class="value">${d.members_expired}</div><div class="hint">30 hari terakhir</div></div>
-        <div class="card stat link" data-go="pemasukan"><div class="label">Pemasukan bulan ini</div><div class="value small">${inc(d.income_month)}</div><div class="hint">bulan lalu: ${inc(d.income_prev).replace("<br>", " · ")}</div></div>
+        <div class="card stat link" data-go="keuangan"><div class="label">Omset bersih 30 hari</div><div class="value small">${omsetMain}</div>
+          <div class="hint">${trend === null ? "Nasional + Internasional" : `<span class="${trend >= 0 ? "up" : "down"}">${trend >= 0 ? "▲" : "▼"} ${Math.abs(trend)}%</span> dari 30 hari sebelumnya`}</div></div>
       </div>
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))">
         <div class="card pad"><h2>Yang perlu dikerjakan</h2>
@@ -549,7 +571,9 @@
       `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>`;
 
     if (tab === "menunggu") {
-      const orders = await db.get("order_list", "status=eq.pending&order=submitted_at.asc");
+      const [orders, accounts] = await Promise.all([db.get("order_list", "status=eq.pending&order=submitted_at.asc"),
+        db.get("fin_accounts", "select=id,name,currency,is_default&active=is.true&order=sort,id").catch(() => [])]);
+      S.finAccounts = accounts;
       const urls = await db.sign(orders.flatMap((o) => o.proof_paths || [])).catch(() => ({}));
       page().innerHTML = top + (orders.length ? `<div class="orders">${orders.map((o) => orderCard(o, urls)).join("")}</div>`
         : `<div class="card">${empty("Tidak ada order yang menunggu", "Order baru dari Google Form akan muncul di sini.")}</div>`);
@@ -662,10 +686,25 @@
         <label class="field"><span>Harga yang dibayar</span>
           <div class="money-input"><span>${o.currency === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="price" value="${esc(Number(o.list_price))}"></div>
           <div class="help">Ubah bila pembeli membayar harga lain sesuai kesepakatan.</div></label>
+        ${free ? "" : orderFinFields(o)}
         ${blocked ? `<div class="note danger">Pelanggan ini diblokir. Buka blokir dulu di halaman Member bila memang ingin menyetujui.</div>`
           : `<button class="btn primary" data-approve="${o.id}">Setujui</button>`}
         <button class="btn danger" data-reject="${o.id}">Tolak</button>
       </div>
+    </div>`;
+  }
+
+  // Isian keuangan di kartu order: tanggal uang masuk, akun tujuan (bila lebih dari satu), potongan biaya.
+  function orderFinFields(o) {
+    const accs = (S.finAccounts || []).filter((a) => a.currency === o.currency);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(o.submitted_at));
+    return `<div class="fin-fields">
+      <label class="field"><span>Tanggal uang masuk</span><input type="date" name="paid_date" value="${day}" max="${todayWib()}"></label>
+      ${accs.length > 1 ? `<label class="field"><span>Masuk ke akun</span><select name="account">${accs.map((a) =>
+        `<option value="${a.id}"${a.is_default ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>` : ""}
+      <label class="field"><span>Potongan biaya <em class="faint">(bila ada)</em></span>
+        <div class="money-input"><span>${o.currency === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="fee" placeholder="0"></div>
+        <div class="help">${o.currency === "USD" ? "Biaya PayPal. Angkanya ada di rincian transaksi PayPal." : "Biaya QRIS atau transfer, bila dipotong."}</div></label>
     </div>`;
   }
 
@@ -676,11 +715,19 @@
     const price = parseMoney(o.currency, card.querySelector("[name=price]").value);
     if (price === null || price < 0) return toast("Isi harga yang dibayar dengan angka.", true);
     const noProof = price > 0 && !(o.proof_paths || []).length;
+    const paidDate = card.querySelector("[name=paid_date]")?.value || null;
+    const accSel = card.querySelector("[name=account]");
+    const fee = parseMoney(o.currency, card.querySelector("[name=fee]")?.value) || 0;
+    if (fee < 0 || (price > 0 && fee >= price)) return toast("Potongan biaya harus lebih kecil dari harga yang dibayar.", true);
+    const accName = accSel ? accSel.selectedOptions[0].textContent : (S.finAccounts || []).find((a) => a.currency === o.currency && a.is_default)?.name;
     const ok = await confirmBox("Setujui order?",
       `<b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>` +
+      (price > 0 ? `<br><span class="muted">Masuk ke ${esc(accName || "akun bawaan")}${paidDate ? `, ${fmtDay(paidDate)}` : ""}${fee ? `. Potongan ${money(o.currency, fee)}, bersih <b>${money(o.currency, price - fee)}</b>` : ""}.</span>` : "") +
       (noProof ? `</p><div class="note warn">Order ini <b>belum ada bukti bayar</b>. Setujui hanya bila uangnya sudah kamu cek masuk ke rekening/PayPal.</div><p>` : ""), "Setujui");
     if (!ok) return;
-    const res = await busy(btn, () => db.rpc("approve_order", { p_order: id, p_price: price }));
+    const res = await busy(btn, () => db.rpc("approve_order_fin", {
+      p_order: id, p_price: price, p_paid_date: price > 0 ? paidDate : null, p_account: accSel ? Number(accSel.value) : null, p_fee: fee || null,
+    }));
     if (!res) return;
     changed();
     card.remove();
@@ -867,15 +914,41 @@
       if (ok) { toast("Data disimpan."); changed(); }
     };
     $$("[data-revoke]", dr).forEach((b) => b.onclick = async () => {
+      const per = periods.find((x) => String(x.id) === b.dataset.revoke) || {};
+      const left = Number(per.paid || 0) - Number(per.refunded || 0);
+      const accs = per.order_id && left > 0
+        ? (await db.get("fin_accounts", `select=id,name,is_default&active=is.true&currency=eq.${per.currency}&order=sort,id`).catch(() => [])) : [];
+      const canRefund = accs.length > 0;
       const r = await modal({
         title: "Cabut periode ini?",
         body: `<p class="muted">Akses dari periode ini berhenti saat itu juga. Gunakan untuk refund atau anggota tim yang keluar.</p>
-          <label class="field"><span>Alasan</span><input type="text" name="reason" placeholder="Contoh: refund, keluar dari tim"></label>`,
-        buttons: [{ label: "Batal", value: null }, { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (x) => (!x.reason.trim() ? "Tulis alasannya." : "") }],
+          <label class="field"><span>Alasan</span><input type="text" name="reason" placeholder="Contoh: refund, keluar dari tim"></label>
+          ${canRefund ? `<label class="choice"><input type="checkbox" name="refund" value="1"><span><b>Catat refund ke Keuangan</b><br>
+              <span class="muted">Dibayar ${money(per.currency, per.paid)}${Number(per.refunded) ? `, sudah direfund ${money(per.currency, per.refunded)}` : ""}.</span></span></label>
+            <div class="refund-fields" hidden>
+              <div class="row2"><label class="field"><span>Jumlah dikembalikan</span><div class="money-input"><span>${per.currency === "USD" ? "USD" : "Rp"}</span>
+                <input type="text" inputmode="decimal" name="refund_amount" value="${esc(left)}"></div></label>
+              <label class="field"><span>Tanggal uang dikembalikan</span><input type="date" name="refund_date" value="${todayWib()}" max="${todayWib()}"></label></div>
+              ${accs.length > 1 ? `<label class="field"><span>Dari akun</span><select name="refund_account">${accs.map((a) => `<option value="${a.id}"${a.is_default ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>`
+                : `<input type="hidden" name="refund_account" value="${accs[0].id}">`}
+            </div>` : ""}`,
+        onOpen: (f) => { const c = f.querySelector("[name=refund]"); if (c) c.onchange = () => { f.querySelector(".refund-fields").hidden = !c.checked; }; },
+        buttons: [{ label: "Batal", value: null }, { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (x) => {
+          if (!x.reason.trim()) return "Tulis alasannya.";
+          if (x.refund) { const v = parseMoney(per.currency, x.refund_amount); if (!v || v <= 0 || v > left) return `Jumlah refund antara 0 dan ${money(per.currency, left)}.`; }
+          return "";
+        } }],
       });
       if (!r) return;
       if (await busy(b, () => db.rpc("revoke_entitlement", { p_id: Number(b.dataset.revoke), p_reason: r.data.reason.trim() }).then(() => true))) {
-        toast("Periode dicabut."); changed(); drawMember(dr, id);
+        let msg = "Periode dicabut.";
+        if (r.data.refund) {
+          const done = await busy(null, () => db.rpc("fin_add_entry", { p: {
+            kind: "refund", date: r.data.refund_date, account_id: Number(r.data.refund_account), amount: parseMoney(per.currency, r.data.refund_amount),
+            order_id: per.order_id, description: `Refund ${per.order_code || ""}: ${r.data.reason.trim()}`.trim() } }).then(() => true));
+          if (done) msg = "Periode dicabut dan refund dicatat di Keuangan.";
+        }
+        toast(msg); changed(); drawMember(dr, id);
       }
     });
     $$("[data-ban]", dr).forEach((b) => b.onclick = async () => {
@@ -907,7 +980,7 @@
         <div class="note danger mb">Yang dihapus permanen:<ul style="margin:6px 0 0;padding-left:18px">
           <li>Semua akses (Exclusive Member dan toolkit). Member langsung tidak bisa masuk ke Dzerofour Launcher.</li>
           <li>Akun login launcher, sesi, dan riwayat login.</li>
-          <li>Semua order dan file bukti bayarnya. Pemasukan dari order itu ikut hilang dari laporan.</li>
+          <li>Semua order dan file bukti bayarnya. Catatan uangnya di Keuangan tetap disimpan.</li>
           <li>Catatan pengingat dan data kontak.</li></ul></div>
         <p class="muted">Bila dia member lama, data lamanya tetap ada sehingga dia bisa daftar ulang lagi. Catatan di menu Aktivitas tetap disimpan.</p>
         <label class="field"><span>Ketik email member untuk konfirmasi</span><input type="text" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(m.email)}"></label>`,
@@ -936,7 +1009,7 @@
       title: team ? "Tambah anggota tim" : "Tambah masa aktif",
       body: `${team ? `<label class="field"><span>Email (akun Google anggota)</span><input type="email" name="email" placeholder="nama@gmail.com"></label>
           <label class="field"><span>Nama</span><input type="text" name="name"></label>`
-          : `<p class="muted">Untuk hadiah, kompensasi, atau koreksi. Tidak dihitung sebagai pemasukan. Bila masih ada masa aktif, tambahan ini disambung di akhirnya.</p>`}
+          : `<p class="muted">Untuk hadiah, kompensasi, atau koreksi. Tidak masuk Keuangan. Bila masih ada masa aktif, tambahan ini disambung di akhirnya.</p>`}
         ${team ? `<input type="hidden" name="product" value="${MEMBER_PRODUCT}"><input type="hidden" name="months" value="">`
           : `<label class="field"><span>Produk</span><select name="product">${opts}</select></label>
           <label class="field"><span>Lama</span><select name="months"><option value="1">1 bulan</option><option value="3">3 bulan</option><option value="6">6 bulan</option><option value="12" selected>12 bulan</option><option value="">Tanpa batas</option></select></label>
@@ -986,72 +1059,8 @@
     });
   };
 
-  // ── Pemasukan ───────────────────────────────────────────
-  pages.pemasukan = async (arg = "") => {
-    const rows = await db.get("income_monthly", "order=month.desc");
-    const thisYear = todayWib().slice(0, 4);
-    const years = [...new Set([thisYear, ...rows.map((r) => r.month.slice(0, 4))])].sort().reverse();
-    const [year, month] = arg ? [arg.slice(0, 4), arg.length > 4 ? arg : ""] : [thisYear, ""];
-    const inYear = rows.filter((r) => r.month.startsWith(year));
-    const total = (cur, list) => list.filter((r) => r.currency === cur).reduce((s, r) => s + Number(r.total || 0), 0);
-    const count = (list) => list.reduce((s, r) => s + Number(r.orders || 0), 0);
-    const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((m) => m <= todayWib().slice(0, 7) || inYear.some((r) => r.month === m));
-
-    page().innerHTML = head("Pemasukan", "Dari order yang disetujui. Rupiah dan dolar dihitung terpisah.",
-      `<select id="year">${years.map((y) => `<option${y === year ? " selected" : ""}>${y}</option>`).join("")}</select>
-       <button class="btn" id="csv-year">Unduh ${year} (Excel)</button>`) + `
-      <div class="grid stats">
-        <div class="card stat"><div class="label">Total ${year} (Rupiah)</div><div class="value small">${money("IDR", total("IDR", inYear))}</div></div>
-        <div class="card stat"><div class="label">Total ${year} (Dolar)</div><div class="value small">${money("USD", total("USD", inYear))}</div></div>
-        <div class="card stat"><div class="label">Order disetujui</div><div class="value">${count(inYear)}</div></div>
-      </div>
-      <div class="card table-wrap"><table class="list"><thead><tr><th>Bulan</th><th class="num">Order</th><th class="num">Rupiah</th><th class="num">Dolar</th></tr></thead><tbody>
-        ${months.slice().reverse().map((m) => { const l = inYear.filter((r) => r.month === m); return `<tr class="click${m === month ? " sel" : ""}" data-go="pemasukan/${m}">
-          <td><b>${BULAN_PANJANG[Number(m.slice(5)) - 1]}</b></td><td class="num">${count(l) || "—"}</td>
-          <td class="num">${total("IDR", l) ? money("IDR", total("IDR", l)) : "—"}</td><td class="num">${total("USD", l) ? money("USD", total("USD", l)) : "—"}</td></tr>`; }).join("")}
-      </tbody></table></div>
-      <div id="month-detail"></div>`;
-    $("#year").onchange = (e) => go("pemasukan", e.target.value);
-    $("#csv-year").onclick = (e) => busy(e.target, () => exportCsv(`${year}-01-01`, `${Number(year) + 1}-01-01`, `pemasukan-${year}`));
-    if (!month) return;
-
-    const [from, to] = monthRange(month);
-    const list = await db.get("order_list", `status=eq.approved&decided_at=gte.${from}&decided_at=lt.${to}&order=decided_at.asc`);
-    $("#month-detail").innerHTML = `<div class="page-head mt"><div><h1 style="font-size:19px">${BULAN_PANJANG[Number(month.slice(5)) - 1]} ${year}</h1></div>
-      <div class="actions"><button class="btn" id="csv-month">Unduh bulan ini (Excel)</button></div></div>
-      <div class="card table-wrap">${list.length ? `<table class="list"><thead><tr><th>Tanggal</th><th>Pembeli</th><th>Produk</th><th class="num">Dibayar</th><th>Disetujui oleh</th></tr></thead><tbody>
-        ${list.map((o) => `<tr class="click" data-member="${o.customer_id}"><td class="nowrap">${fmtDate(o.decided_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
-          <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div></td>
-          <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
-          <td class="num nowrap">${money(o.currency, o.agreed_price)}</td><td>${esc(o.decided_by_name || "—")}</td></tr>`).join("")}</tbody></table>`
-        : empty("Tidak ada order disetujui di bulan ini")}</div>`;
-    $("#csv-month").onclick = (e) => busy(e.target, () => exportCsv(from, to, `pemasukan-${month}`));
-    $("#month-detail").scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  // Rentang bulan dalam WIB, ditulis dengan offset +07:00.
-  const monthRange = (m) => {
-    const [y, mo] = m.split("-").map(Number);
-    const next = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
-    return [`${m}-01T00:00:00%2B07:00`, `${next}-01T00:00:00%2B07:00`];
-  };
-
-  async function exportCsv(from, to, name) {
-    if (!from.includes("T")) { from += "T00:00:00%2B07:00"; to += "T00:00:00%2B07:00"; }
-    const list = await db.get("order_list", `status=eq.approved&decided_at=gte.${from}&decided_at=lt.${to}&order=decided_at.asc`);
-    const head = ["Tanggal", "Nomor Order", "Nama", "Email", "WhatsApp", "Produk", "Jenis", "Mata Uang", "Harga Daftar", "Dibayar", "Disetujui Oleh"];
-    const cell = (v) => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const num = (cur, v) => (cur === "USD" ? String(Number(v || 0)).replace(".", ",") : String(Math.round(Number(v || 0))));
-    const lines = [head.join(";"), ...list.map((o) => [
-      new Intl.DateTimeFormat("id-ID", { timeZone: TZ, dateStyle: "short" }).format(new Date(o.decided_at)), o.code, o.name, o.email, o.whatsapp,
-      o.product_name, (ORDER_TYPE[o.order_type] || [o.order_type])[0], o.currency, num(o.currency, o.list_price), num(o.currency, o.agreed_price), o.decided_by_name,
-    ].map(cell).join(";"))];
-    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = `${name}.csv`; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast(`${list.length} order diunduh.`);
-  }
+  // Menu lama "Pemasukan" sekarang ada di Keuangan (keuangan.js).
+  pages.pemasukan = async () => { location.replace("#keuangan"); };
 
   // ── Produk & Harga ──────────────────────────────────────
   pages.produk = async () => {
@@ -1125,12 +1134,19 @@
     "akses.cabut": "Mencabut akses", "akses.beri": "Menambah masa aktif", "produk.simpan": "Mengubah produk", "pengaturan.ubah": "Mengubah pengaturan",
     "akun.kirim-email": "Mengirim data login (Email)", "akun.kirim-whatsapp": "Mengirim data login (WhatsApp)", "akun.buat": "Membuat akun",
     "akun.tautkan": "Menautkan akun", "akun.ganti-password": "Mengganti password", "pengingat.whatsapp": "Mengirim pengingat WhatsApp", "data-lama.impor": "Menyalin data lama",
+    "pelanggan.hapus": "Menghapus member", "order.tagih-bukti": "Menagih bukti bayar", "order.lampirkan-bukti": "Melampirkan bukti bayar",
+    "keuangan.tambah": "Keuangan: mencatat transaksi", "keuangan.ubah": "Keuangan: mengubah transaksi", "keuangan.batal": "Keuangan: membatalkan transaksi",
+    "keuangan.pindah": "Keuangan: pindah dana", "keuangan.rekonsiliasi": "Keuangan: rekonsiliasi", "keuangan.tutup-bulan": "Keuangan: Tutup Bulan",
+    "keuangan.buka-bulan": "Keuangan: membuka kembali bulan", "keuangan.tutup-buku": "Keuangan: Tutup Buku", "keuangan.buka-buku": "Keuangan: membuka kembali tahun",
+    "keuangan.akun": "Keuangan: mengubah akun kas", "keuangan.kategori": "Keuangan: mengubah kategori", "keuangan.rutin": "Keuangan: pengeluaran rutin",
+    "keuangan.rutin-lewati": "Keuangan: melewati pengeluaran rutin", "keuangan.impor": "Keuangan: impor transaksi",
   };
   pages.aktivitas = async () => {
     const rows = await db.get("audit_log", "order=at.desc&limit=300");
     const detail = (r) => {
       const d = r.detail || {};
-      return [d.produk && productName(d.produk), d.harga, d.alasan, d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
+      return [d.produk && productName(d.produk), d.harga, d.jumlah, d.akun, d.tanggal && fmtDay(d.tanggal), d.keterangan, d.selisih && `selisih ${d.selisih}`,
+        d.kurs && `kurs ${Number(d.kurs).toLocaleString("id-ID")}`, d.alasan, d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
         .filter(Boolean).map(esc).join(" · ");
     };
     page().innerHTML = head("Aktivitas", "Catatan semua perubahan: siapa, kapan, dan apa. Tidak bisa diubah atau dihapus.") + `
@@ -1246,7 +1262,7 @@
         <li>Bukti langsung muncul di kartu order dan order hilang dari daftar Tanpa bukti.</li></ol>`)}
       ${q("Menghapus member", `<p>Buka member tersebut, gulir ke bawah, klik <b>Hapus member ini</b>, lalu ketik email member untuk konfirmasi. Semua akses, akun login launcher, order, bukti bayar, dan riwayatnya terhapus permanen dan tidak bisa dikembalikan. Untuk pelanggaran yang mungkin perlu dibuka lagi, pakai <b>Blokir</b> saja.</p>`)}
       ${q("Salah menolak order",`<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
-      ${q("Salah menyetujui order atau ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periode yang salah dan tulis alasannya. Bila uang dikembalikan, catat juga di kolom Catatan member. Pemasukan dari order itu tetap tercatat; beri tahu pemilik.</p>`)}
+      ${q("Salah menyetujui order atau ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periode yang salah dan tulis alasannya. Bila uang dikembalikan, centang <b>Catat refund ke Keuangan</b> dan isi jumlahnya. Pemasukan aslinya tetap di bulan asalnya; refund tercatat di bulan uang dikembalikan.</p>`)}
       ${q("Member lupa password atau tidak menerima email", `<p>Buka member tersebut, klik <b>Kirim ulang lewat Email</b> atau <b>Kirim ulang lewat WhatsApp</b>. Password baru dibuat otomatis. Bila email tidak masuk, minta member memeriksa folder Spam, atau kirim lewat WhatsApp.</p>`)}
       ${q("Member bilang tidak bisa masuk ke launcher", `<p>Buka member tersebut dan lihat <b>Riwayat login</b>:</p><ul>
         <li><b>Dipakai di PC lain</b>: normal. Satu akun hanya aktif di satu PC. Minta member login lagi dengan password.</li>
@@ -1258,11 +1274,28 @@
       ${q("Member lama (daftar ulang)", `<p>Member lama juga mengisi form order. Bila dulu memakai email lain, mereka mengisi kolom <b>Email lama</b>. Sistem menghitung sendiri apakah gratis atau setengah harga; harga daftar di kartu order sudah menyesuaikan.</p>`)}
       ${q("Pengingat masa habis", `<p>Email dikirim otomatis setiap pagi. Buka menu <b>Pengingat</b> dan klik <b>Kirim WhatsApp</b> untuk setiap member di daftar <b>Perlu WhatsApp</b>. Pesan sudah terisi, tinggal tekan kirim di WhatsApp.</p>`)}
       ${q("Akun dipinjamkan atau dijual", `<p>Tanda-tandanya: di Riwayat login ada peringatan <b>dipakai di banyak PC</b>. Konfirmasi dulu ke member. Bila terbukti melanggar, klik <b>Blokir member ini</b> dan tulis alasannya.</p>`)}
-      ${q("Laporan pemasukan", `<p>Menu <b>Pemasukan</b> menampilkan total per bulan. Klik bulannya untuk melihat rincian, lalu <b>Unduh bulan ini (Excel)</b>. File bisa dibuka langsung di Excel.</p>`)}
+      ${q("Keuangan: mencatat pengeluaran dan pemasukan lain", `<p>Buka <b>Keuangan</b>, tekan <b>Pengeluaran</b> atau <b>Pemasukan</b>. Isi tanggal uang keluar/masuk, akun, kategori, dan jumlah. Foto nota boleh dilampirkan. Pemasukan dari order tercatat sendiri saat order disetujui, jadi tidak perlu dicatat lagi.</p>`)}
+      ${q("Keuangan: biaya PayPal dan menarik saldo PayPal", `<p>Saat menyetujui order USD, isi <b>Potongan biaya</b> dengan biaya PayPal yang tertera di rincian transaksi PayPal. Saat saldo PayPal ditarik ke rekening, catat lewat <b>Pindah dana</b>: isi Dolar yang keluar dan Rupiah yang masuk. Pindah dana tidak dihitung sebagai omset atau pengeluaran.</p>`)}
+      ${q("Keuangan: mencari selisih (rekonsiliasi)", `<ol>
+        <li>Buka <b>Keuangan → Rekonsiliasi</b>, pilih akun dan bulan.</li>
+        <li>Ketik <b>saldo nyata</b> pada hari terakhir bulan itu (dari mutasi rekening atau saldo PayPal).</li>
+        <li>Bila selisih tidak 0, centang setiap baris yang cocok dengan mutasi. Baris yang belum dicentang dan kotak <b>Petunjuk</b> menunjukkan penyebab yang paling mungkin.</li>
+        <li>Tambah transaksi yang terlewat atau betulkan yang salah. Bila sisa selisih tidak bisa dijelaskan, tekan <b>Catat sebagai penyesuaian</b> dan tulis alasannya.</li>
+        <li>Tekan <b>Simpan rekonsiliasi</b>.</li></ol>`)}
+      ${q("Keuangan: Tutup Bulan dan Rekap Omset", `<p>Mulai tanggal 1, buka <b>Keuangan → Rekap Omset</b> untuk bulan lalu. Pastikan semua akun sudah direkonsiliasi, isi kurs USD ke IDR (misalnya kurs tengah Bank Indonesia hari terakhir bulan itu), lalu tekan <b>Tutup Bulan</b>. Rekap dibekukan dan bisa diunduh sebagai PDF atau Excel. Transaksi bulan itu tidak bisa diubah lagi; kesalahan yang ditemukan kemudian dicatat sebagai koreksi di bulan berjalan.</p>`)}
+      ${q("Keuangan: Tutup Buku akhir tahun", `<p>Setelah Desember ditutup, pemilik membuka <b>Keuangan → Tutup Buku</b>, memeriksa Laporan Tahunan, lalu menekan <b>Tutup Buku</b>. Saldo akhir tiap akun otomatis menjadi saldo awal tahun berikutnya.</p>`)}
       ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, ambil screenshot layarnya (di HP: tombol power + volume bawah; di laptop: <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
       ${q("Pasang panel di layar utama HP", `<p>Buka panel di Chrome HP, ketuk menu <b>⋮</b> di kanan atas, lalu pilih <b>Tambahkan ke layar utama</b> (atau <b>Instal aplikasi</b>). Ikon D04 Admin muncul di layar HP dan terbuka seperti aplikasi.</p>`)}
       ${q("Tema terang atau gelap", `<p>Ketuk ikon bulan/matahari di kanan atas, atau buka <b>Pengaturan → Tampilan</b>. Pilihan <b>Otomatis</b> mengikuti setelan HP.</p>`)}
     </div>`;
+  };
+
+  // ════════════════════════════════════════════════════════ dipakai keuangan.js
+  window.D04 = {
+    $, $$, esc, ic, money, parseMoney, fmtDay, fmtDate, fmtDateTime, todayWib, addDays, ago, debounce, BULAN, BULAN_PANJANG, TZ,
+    db, toast, modal, confirmBox, busy, head, go, pages, rerender, empty, canHover, S, setting, loadDash, changed,
+    uploadImage, signedUrl, viewProof, openMember, productName, typeBadge, ORDER_TYPE, ApiError,
+    current: () => current, isOwner: () => S.me?.role === "owner",
   };
 
   // ════════════════════════════════════════════════════════ klik global
@@ -1274,7 +1307,13 @@
     if (t.closest("[data-more]")) { openMore(); return; }
     if (t.closest("[data-logout]")) { closeSheet(); signOut(); return; }
     const goEl = t.closest("[data-go]");
-    if (goEl) { e.preventDefault(); const [n, a] = goEl.dataset.go.split("/"); if (n === "member" && a) memberQuery = ""; go(n, a || ""); return; }
+    if (goEl) {
+      e.preventDefault();
+      const to = goEl.dataset.go, i = to.indexOf("/"), n = i < 0 ? to : to.slice(0, i), a = i < 0 ? "" : to.slice(i + 1);
+      if (n === "member" && a) memberQuery = "";
+      go(n, a);
+      return;
+    }
     const copyEl = t.closest("[data-copy]");
     if (copyEl) { copy(copyEl.dataset.copy); return; }
     const waEl = t.closest("[data-wa]");
