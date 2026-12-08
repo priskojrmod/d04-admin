@@ -2871,10 +2871,10 @@ Thank you for helping make Dzerofour better!` },
       ${q("Keuangan: omset per lini (Membership dan Toolkit)", `<p><b>Ringkasan</b>, <b>Rekap Omset</b>, dan <b>Tutup Buku</b> memisahkan omset bersih <b>Membership</b> dan <b>Toolkit</b> (order dikurangi potongan biaya dan refund, menurut produknya). Pemasukan lain seperti sponsor tidak masuk lini mana pun. Tabel <b>Toolkit per produk</b> menunjukkan jumlah terjual tiap toolkit, dan baris <b>Diskon kupon</b> menunjukkan berapa omset yang diberikan sebagai potongan kupon. Semuanya ikut terunduh di PDF dan Excel.</p>`)}
       ${q("Sertifikat Tester Team", `<ol>
         <li>Buka <b>Tester Team</b>. Kolom <b>Sertifikat</b> menunjukkan siapa yang sudah punya.</li>
-        <li>Klik <b>Buat sertifikat</b> pada anggota tim (hanya pemilik), periksa nama, username, peran, dan tanggal bergabung, lalu simpan. Kodenya otomatis, misalnya <span class="mono">D04-TT-2026-001</span>.</li>
+        <li>Klik <b>Buat sertifikat</b> pada anggota tim (atas arahan pemilik), periksa nama, username, peran, dan tanggal bergabung, lalu simpan. Kodenya otomatis, misalnya <span class="mono">D04-TT-2026-001</span>.</li>
         <li>Di jendela sertifikat: pilih tema <b>Gelap</b> (untuk dikirim digital) atau <b>Krem</b> (untuk dicetak), lalu <b>Unduh PNG</b> atau <b>PDF / Cetak</b>. Tombol <b>Kirim lewat WhatsApp</b> menyiapkan pesan berisi link cek keaslian.</li>
         <li>Siapa saja bisa mengecek keaslian lewat link cek (tombol <b>Salin link cek</b>) dengan memasukkan kodenya. Email dan nomor WA tidak pernah ditampilkan.</li>
-        <li>Anggota keluar dari tim atau melanggar: klik <b>Cabut sertifikat</b> dan tulis alasannya. Halaman cek langsung menampilkan <b>Dicabut</b>.</li></ol>`)}
+        <li>Anggota keluar dari tim atau melanggar: klik <b>Cabut sertifikat</b> dan tulis alasannya. Halaman cek langsung menampilkan <b>Tidak aktif lagi</b> (alasannya tidak ditampilkan).</li></ol>`)}
       ${q("Login aplikasi toolkit", `<p>Aplikasi toolkit (misalnya PES Face Toolkit) login dengan email dan password yang sama dengan launcher, dan hanya terbuka bila orangnya punya toolkit itu. Satu akun aktif di satu PC per toolkit. Riwayatnya ada di detail orang, bagian <b>Aplikasi toolkit</b>. Versi aplikasi didaftarkan pemilik; di <b>Produk &amp; Harga → Login aplikasi toolkit</b> pemilik bisa mematikan versi lama.</p>`)}
       ${q("Muncul pesan error", `<p>Coba lagi sekali. Bila tetap muncul, ambil screenshot layarnya (di HP: tombol power + volume bawah; di laptop: <b>Windows + Shift + S</b>) dan kirim ke pemilik beserta waktu kejadiannya.</p>`)}
       ${q("Pasang panel di layar utama HP", `<p>Buka panel di Chrome HP, ketuk menu <b>⋮</b> di kanan atas, lalu pilih <b>Tambahkan ke layar utama</b> (atau <b>Instal aplikasi</b>). Ikon D04 Admin muncul di layar HP dan terbuka seperti aplikasi.</p>`)}
@@ -2961,7 +2961,7 @@ Thank you for helping make Dzerofour better!` },
   // ════════════════════════════════════════════════════════ versi baru
   // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
   // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
-  const BUILD = "2026-12-09c";
+  const BUILD = "2026-12-09d";
   let updateShown = false;
   async function checkVersion() {
     if (updateShown || document.hidden) return;
