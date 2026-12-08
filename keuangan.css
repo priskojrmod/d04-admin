@@ -266,13 +266,13 @@
 .diff p { margin: 2px 0 0; font-size: 13.5px; }
 
 .hints { display: grid; gap: 8px; }
-.hint {
+.hints .hint {
   display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn-ink);
   font-size: 13.5px; border: 0; text-align: left; cursor: pointer; width: 100%;
 }
-.hint .ic { width: 18px; height: 18px; flex: none; margin-top: 1px; }
-.hint b { display: block; }
-.hint.calm { background: var(--gray-soft); color: var(--muted); cursor: default; }
+.hints .hint .ic { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.hints .hint b { display: block; }
+.hints .hint.calm { background: var(--gray-soft); color: var(--muted); cursor: default; }
 
 .match-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .match-head .progress { flex: 1; min-width: 120px; margin: 0; }

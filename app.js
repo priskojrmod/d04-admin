@@ -768,10 +768,14 @@
 
   pages.order = async (tab = "menunggu") => {
     const form = setting("form_url");
-    const tabs = [["menunggu", "Menunggu", S.dash?.orders_pending], ["tanpa-bukti", "Tanpa bukti", S.dash?.orders_no_proof], ["disetujui", "Disetujui"], ["ditolak", "Ditolak"]];
+    // Jumlah per tab: status semua order (ringan, satu kolom) + angka Tanpa bukti dari Beranda.
+    const [dash, statuses] = await Promise.all([S.dash ? S.dash : loadDash().catch(() => null), db.get("orders", "select=status").catch(() => [])]);
+    const nStatus = (s) => statuses.filter((x) => x.status === s).length;
+    const tabs = [["menunggu", "Menunggu", nStatus("pending")], ["tanpa-bukti", "Tanpa bukti", dash?.orders_no_proof],
+      ["disetujui", "Disetujui", nStatus("approved")], ["ditolak", "Ditolak", nStatus("rejected")]];
     const top = head("Order", "Order dari Google Form. Periksa bukti bayar, lalu setujui atau tolak.",
       form ? `<button class="btn" data-copy="${esc(form)}">Salin link form order</button>` : "") +
-      `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>`;
+      `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}<span class="n">${Number(n) || 0}</span></button>`).join("")}</div>`;
 
     if (tab === "menunggu") {
       const [orders, accounts] = await Promise.all([db.get("order_list", "status=eq.pending&order=submitted_at.asc"),
@@ -1511,19 +1515,73 @@
     "keuangan.akun": "Keuangan: mengubah akun kas", "keuangan.kategori": "Keuangan: mengubah kategori", "keuangan.rutin": "Keuangan: pengeluaran rutin",
     "keuangan.rutin-lewati": "Keuangan: melewati pengeluaran rutin", "keuangan.impor": "Keuangan: impor transaksi",
   };
+  // Aktivitas: satu kegiatan dua baris ("Rina menyetujui order …" + jam · rincian), dikelompokkan per hari,
+  // dengan filter admin, jenis, dan pencarian. Dimuat 300 per halaman; filter berlaku pada yang sudah dimuat.
+  const ACTION_VERB = {
+    "order.masuk": "order baru masuk", "keuangan.tutup-bulan": "menutup bulan", "keuangan.buka-bulan": "membuka kembali bulan",
+    "keuangan.tutup-buku": "menutup buku tahun", "keuangan.buka-buku": "membuka kembali tahun", "keuangan.rekonsiliasi": "menyimpan rekonsiliasi",
+    "keuangan.pindah": "mencatat pindah dana", "keuangan.rutin": "mengubah pengeluaran rutin", "keuangan.rutin-lewati": "melewati pengeluaran rutin",
+    "keuangan.impor": "mengimpor transaksi", "keuangan.akun": "mengubah akun kas", "keuangan.kategori": "mengubah kategori",
+    "keuangan.tambah": "mencatat transaksi", "keuangan.ubah": "mengubah transaksi", "keuangan.batal": "membatalkan transaksi",
+  };
+  const ACT_KINDS = [["semua", "Semua"], ["order", "Order"], ["member", "Member"], ["keuangan", "Keuangan"], ["lain", "Lainnya"]];
+  const actKind = (a) => (a.startsWith("order.") ? "order" : a.startsWith("keuangan.") ? "keuangan"
+    : /^(pelanggan|akses|akun|pengingat)\./.test(a) ? "member" : "lain");
+  const actDetail = (r) => {
+    const d = r.detail || {};
+    return [d.produk && productName(d.produk), d.harga, d.jumlah, d.akun, d.tanggal && fmtDay(d.tanggal), d.keterangan, d.selisih && `selisih ${d.selisih}`,
+      d.kurs && `kurs ${Number(d.kurs).toLocaleString("id-ID")}`, d.alasan, d.mirip && `mirip ${[].concat(d.mirip).join(", ")}`, d.dimajukan ? `${d.dimajukan} periode dimajukan` : "", d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
+      .filter(Boolean).join(" · ");
+  };
+  const actWho = (r) => S.admins[r.actor]?.name || (r.actor ? "Admin" : "Sistem");
+  const actVerb = (r) => { const l = ACTION_VERB[r.action] || (ACTION[r.action] || r.action).replace(/^Keuangan: /, ""); return l.charAt(0).toLowerCase() + l.slice(1); };
+  const timeFmt = new Intl.DateTimeFormat("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  const dayKey = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
+  const dayTitle = (k) => (k === todayWib() ? "Hari ini" : k === addDays(todayWib(), -1) ? "Kemarin" : fmtDay(k, true));
+  const ACT_PAGE = 300;
+  let actRows = [], actMore = false, actWhoSel = "", actKindSel = "semua", actQuery = "";
+
   pages.aktivitas = async () => {
-    const rows = await db.get("audit_log", "order=at.desc&limit=300");
-    const detail = (r) => {
-      const d = r.detail || {};
-      return [d.produk && productName(d.produk), d.harga, d.jumlah, d.akun, d.tanggal && fmtDay(d.tanggal), d.keterangan, d.selisih && `selisih ${d.selisih}`,
-        d.kurs && `kurs ${Number(d.kurs).toLocaleString("id-ID")}`, d.alasan, d.mirip && `mirip ${[].concat(d.mirip).join(", ")}`, d.dimajukan ? `${d.dimajukan} periode dimajukan` : "", d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
-        .filter(Boolean).map(esc).join(" · ");
-    };
+    actRows = await db.get("audit_log", `order=at.desc&limit=${ACT_PAGE}`);
+    actMore = actRows.length === ACT_PAGE;
+    const actors = [...new Set(actRows.map((r) => r.actor || ""))];
     page().innerHTML = head("Aktivitas", "Catatan semua perubahan: siapa, kapan, dan apa. Tidak bisa diubah atau dihapus.") + `
-      <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr><th>Waktu</th><th>Oleh</th><th>Kegiatan</th><th>Untuk</th><th>Rincian</th></tr></thead><tbody>
-        ${rows.map((r) => `<tr><td class="nowrap">${fmtDateTime(r.at)}</td><td>${esc(S.admins[r.actor]?.name || (r.actor ? "Admin" : "Sistem"))}</td>
-          <td>${esc(ACTION[r.action] || r.action)}</td><td>${esc(r.target || "")}</td><td class="cell-sub">${detail(r)}</td></tr>`).join("")}</tbody></table>`
-        : empty("Belum ada aktivitas")}</div><p class="faint">Menampilkan 300 aktivitas terakhir.</p>`;
+      <div class="toolbar">
+        <div class="search">${ic("search")}<input type="text" id="act-search" inputmode="search" enterkeyhint="search" placeholder="Cari nama, kode order, atau rincian" value="${esc(actQuery)}"></div>
+        <select id="act-who" aria-label="Oleh" class="act-who"><option value="">Semua admin</option>${Object.values(S.admins).map((a) =>
+          `<option value="${esc(a.user_id)}"${actWhoSel === a.user_id ? " selected" : ""}>${esc(a.name)}</option>`).join("")}
+          ${actors.includes("") ? `<option value="sistem"${actWhoSel === "sistem" ? " selected" : ""}>Sistem (otomatis)</option>` : ""}</select>
+      </div>
+      <div class="tabs" id="act-kinds"></div>
+      <div id="act-list"></div>`;
+    const draw = () => {
+      const q = actQuery.trim().toLowerCase();
+      const rows = actRows.filter((r) => (actKindSel === "semua" || actKind(r.action) === actKindSel)
+        && (!actWhoSel || (actWhoSel === "sistem" ? !r.actor : r.actor === actWhoSel))
+        && (!q || [actWho(r), ACTION[r.action] || r.action, r.target, actDetail(r)].join(" ").toLowerCase().includes(q)));
+      const base = actRows.filter((r) => (!actWhoSel || (actWhoSel === "sistem" ? !r.actor : r.actor === actWhoSel)));
+      $("#act-kinds").innerHTML = ACT_KINDS.map(([k, l]) => { const n = k === "semua" ? base.length : base.filter((r) => actKind(r.action) === k).length;
+        return n || k === "semua" || k === actKindSel ? `<button class="tab${k === actKindSel ? " active" : ""}" data-act-kind="${k}">${l}<span class="n">${n}</span></button>` : ""; }).join("");
+      const groups = [];
+      rows.forEach((r) => { const k = dayKey(r.at); if (!groups.length || groups[groups.length - 1][0] !== k) groups.push([k, []]); groups[groups.length - 1][1].push(r); });
+      $("#act-list").innerHTML = (rows.length ? groups.map(([k, list]) => `<section class="act-day"><h3>${esc(dayTitle(k))}<span class="n">${list.length}</span></h3>
+        <div class="card act-list">${list.map((r) => { const d = actDetail(r);
+          return `<div class="act-row"><span class="act-dot ${actKind(r.action)}"></span><div class="grow">
+            <div class="act-main"><b>${esc(actWho(r))}</b> ${esc(actVerb(r))}${r.target ? ` <b>${esc(r.target)}</b>` : ""}</div>
+            <div class="act-sub">${timeFmt.format(new Date(r.at)).replace(".", ":")}${d ? ` · ${esc(d)}` : ""}</div></div></div>`; }).join("")}</div></section>`).join("")
+        : `<div class="card">${empty(q || actKindSel !== "semua" || actWhoSel ? "Tidak ada yang cocok" : "Belum ada aktivitas", q ? "Coba kata kunci lain." : "")}</div>`)
+        + `<p class="faint act-foot">${actRows.length} aktivitas terakhir dimuat${q || actKindSel !== "semua" || actWhoSel ? `, ${rows.length} cocok` : ""}.
+          ${actMore ? `<button class="btn sm" id="act-more">Muat ${ACT_PAGE} lagi</button>` : ""}</p>`;
+      $$("[data-act-kind]").forEach((b) => b.onclick = () => { actKindSel = b.dataset.actKind; draw(); });
+      const more = $("#act-more");
+      if (more) more.onclick = () => busy(more, async () => {
+        const next = await db.get("audit_log", `order=at.desc&limit=${ACT_PAGE}&offset=${actRows.length}`);
+        actRows = actRows.concat(next); actMore = next.length === ACT_PAGE; draw();
+      });
+    };
+    draw();
+    $("#act-search").addEventListener("input", debounce((e) => { actQuery = e.target.value; draw(); }, 120));
+    $("#act-who").onchange = (e) => { actWhoSel = e.target.value; draw(); };
   };
 
   // ── Pengaturan ──────────────────────────────────────────
@@ -1741,6 +1799,33 @@
     $("#pass-form").hidden = true; $("#login-form").hidden = false;
     $("#login-form [name=email]").focus();
   }
+
+  // ════════════════════════════════════════════════════════ versi baru
+  // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
+  // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
+  const BUILD = "2026-12-08c";
+  let updateShown = false;
+  async function checkVersion() {
+    if (updateShown || document.hidden) return;
+    try {
+      const v = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null));
+      if (!v?.build || v.build === BUILD) return;
+      updateShown = true;
+      const bar = document.createElement("div");
+      bar.className = "update-bar";
+      bar.innerHTML = `<span>Versi baru panel tersedia.</span><button type="button" class="btn sm primary">Muat ulang</button>`;
+      bar.querySelector("button").onclick = async (e) => {
+        e.currentTarget.disabled = true; e.currentTarget.textContent = "Memuat…";
+        // Ambil ulang halaman utama tanpa cache, supaya muat ulang memakai berkas versi baru.
+        await fetch(location.pathname, { cache: "reload" }).catch(() => {});
+        location.reload();
+      };
+      document.body.appendChild(bar);
+    } catch { /* jaringan putus: coba lagi nanti */ }
+  }
+  setTimeout(checkVersion, 5000);
+  setInterval(checkVersion, 10 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });
 
   async function start() {
     if (!BASE || !KEY) { showLogin("Panel belum dikonfigurasi (config.js)."); return; }
