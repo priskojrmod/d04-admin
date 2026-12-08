@@ -316,15 +316,15 @@
   const empty = (title, text = "") => `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;
 
   // ════════════════════════════════════════════════════════ data bersama
-  const S = { me: null, admins: {}, products: [], settings: {}, dash: null, members: null, membersAt: 0 };
+  const S = { me: null, admins: {}, products: [], settings: {}, templates: [], dash: null, members: null, membersAt: 0 };
   const productName = (code) => S.products.find((p) => p.code === code)?.name || code;
   const productKind = (code) => S.products.find((p) => p.code === code)?.kind || "member";
   const productByName = (name) => S.products.find((p) => p.name === name);
   const toolkitProducts = () => S.products.filter((p) => p.kind === "toolkit");
   // Link unduh Exclusive Member ada di produknya; setelan lama download_url dipakai bila produk belum punya.
   const downloadUrl = (p) => (p ? p.download_url || (p.kind === "member" ? setting("download_url") : "") || "" : "");
-  // Link form per produk (tahap 2); sebelum itu semua produk memakai form yang sama.
-  const formUrl = (p) => (p && p.form_url) || setting("form_url") || "";
+  // Link form per produk, dibuat Apps Script. Exclusive Member memakai form order utama.
+  const formUrl = (p) => (p && p.form_url) || (!p || p.kind === "member" ? setting("form_url") : "") || "";
   const LINE = { member: ["Membership", "line-m"], toolkit: ["Toolkit", "line-t"] };
   const lineBadge = (kind) => { const [l, c] = LINE[kind] || LINE.member; return `<span class="badge ${c}">${l}</span>`; };
   // Orang yang hanya membeli toolkit (bukan member, bukan tim).
@@ -332,11 +332,13 @@
   const setting = (k) => S.settings[k];
 
   async function loadBase() {
-    const [admins, products, settings] = await Promise.all([
+    const [admins, products, settings, templates] = await Promise.all([
       db.get("admins", "select=user_id,name,role"),
       db.get("products", "select=*&order=sort"),
       db.get("settings", "select=key,value"),
+      db.get("wa_templates", "select=key,lang,product_code,body,updated_at").catch(() => []),
     ]);
+    S.templates = templates;
     S.admins = Object.fromEntries(admins.map((a) => [a.user_id, a]));
     S.products = products;
     S.settings = Object.fromEntries(settings.map((s) => [s.key, s.value]));
@@ -349,6 +351,7 @@
     // Akun belum dikirim dipisah per lini: klien yang hanya punya toolkit ada di menu Toolkit.
     S.dash.accounts_unsent_member = Number(S.dash.accounts_unsent || 0) - Number(S.dash.accounts_unsent_client || 0);
     S.dash.toolkit_todo = Number(S.dash.accounts_unsent_client || 0);
+    S.dash.reports_new = await db.get("bug_reports", "select=id&status=eq.baru").then((r) => r.length).catch(() => 0);
     $$("[data-count]").forEach((el) => {
       const n = Number(S.dash[el.dataset.count] || 0);
       el.textContent = n; el.classList.toggle("zero", n === 0);
@@ -364,40 +367,300 @@
   }
   const changed = () => { S.membersAt = 0; loadDash().catch(() => {}); };
 
-  // ════════════════════════════════════════════════════════ pesan WhatsApp
+  // ════════════════════════════════════════════════════════ template WhatsApp
+  // Isi bawaan ada di sini; pemilik bisa mengubahnya di Pengaturan → Template WhatsApp (tabel wa_templates).
+  // Urutan pencarian: versi khusus produk → versi umum yang diubah pemilik → bawaan per jenis produk → bawaan umum.
+  // {isian} diganti data. Baris yang isiannya kosong dan tinggal label ("Unduh X:") atau kosong, dibuang.
+  const TPL = {
+    link_order: { label: "Info produk + link order", use: "Tombol Kirim link order (Beranda, Order)", perProduct: true,
+      vars: ["produk", "deskripsi", "harga", "masa_berlaku", "link_order", "link_info"],
+      id: `Halo! Berikut info *{produk}*.
+{deskripsi}
+
+Harga: *{harga}*
+{masa_berlaku}
+
+*Cara order*
+1. Bayar lewat QRIS (Rupiah) atau PayPal (Dolar).
+2. Isi form order dan lampirkan bukti bayarnya: {link_order}
+3. Admin memeriksa pembayaran, lalu mengirim data login lewat email atau WhatsApp.
+
+Email Google yang dipakai mengisi form menjadi email login akun Dzerofour.
+Info lengkap: {link_info}`,
+      en: `Hi! Here is the info for *{produk}*.
+{deskripsi}
+
+Price: *{harga}*
+{masa_berlaku}
+
+*How to order*
+1. Pay with PayPal (USD) or QRIS (IDR).
+2. Fill in the order form and attach your proof of payment: {link_order}
+3. The admin verifies the payment, then sends your login details by email or WhatsApp.
+
+The Google email you use to fill in the form becomes your Dzerofour account login.
+More info: {link_info}` },
+    data_login: { label: "Data login (member)", use: "Kirim data login lewat WhatsApp untuk member dan Tester Team",
+      vars: ["nama", "email", "password", "berlaku_sampai", "daftar_toolkit", "daftar_unduh"],
+      id: `Halo {nama}, akun Dzerofour Patch kamu sudah aktif.
+
+Email: {email}
+Password: {password}
+Berlaku sampai: {berlaku_sampai}
+{daftar_toolkit}
+
+{daftar_unduh}
+Login di Dzerofour Launcher dengan email dan password di atas. Satu akun hanya bisa aktif di satu PC pada satu waktu. Jangan bagikan password ini ke siapa pun.
+
+Terima kasih sudah bergabung!`,
+      en: `Hi {nama}, your Dzerofour Patch account is ready.
+
+Email: {email}
+Password: {password}
+Valid until: {berlaku_sampai}
+{daftar_toolkit}
+
+{daftar_unduh}
+Log in to Dzerofour Launcher with the email and password above. One account can be active on one PC at a time. Do not share this password with anyone.
+
+Thank you for joining!` },
+    data_login_klien: { label: "Data login (klien toolkit)", use: "Kirim data login lewat WhatsApp untuk orang yang hanya membeli toolkit",
+      vars: ["nama", "email", "password", "daftar_toolkit", "daftar_unduh"],
+      id: `Halo {nama}, akun Dzerofour kamu sudah aktif.
+
+Email: {email}
+Password: {password}
+{daftar_toolkit} (berlaku selamanya)
+
+{daftar_unduh}
+Simpan email dan password di atas untuk login. Satu akun hanya untuk satu orang. Jangan bagikan password ini ke siapa pun.
+
+Terima kasih sudah bergabung!`,
+      en: `Hi {nama}, your Dzerofour account is ready.
+
+Email: {email}
+Password: {password}
+{daftar_toolkit} (lifetime access)
+
+{daftar_unduh}
+Keep the email and password above to log in. One account is for one person only. Do not share this password with anyone.
+
+Thank you for joining!` },
+    kabari: { label: "Order disetujui (sudah punya akun)", use: "Tombol Kabari lewat WhatsApp setelah order disetujui",
+      vars: ["nama", "produk", "berlaku_sampai", "link_unduh", "kode_order"],
+      member: {
+        id: `Halo {nama}, pembayaran kamu sudah kami terima. {produk} kamu berlaku sampai {berlaku_sampai}. Terima kasih!`,
+        en: `Hi {nama}, we have received your payment. Your {produk} is valid until {berlaku_sampai}. Thank you!` },
+      toolkit: {
+        id: `Halo {nama}, pembayaran kamu sudah kami terima. {produk} kamu sudah aktif dan berlaku selamanya.
+
+Unduh {produk}: {link_unduh}
+
+Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumnya. Terima kasih!`,
+        en: `Hi {nama}, we have received your payment. Your {produk} is now active with lifetime access.
+
+Download {produk}: {link_unduh}
+
+Log in with the Dzerofour account email and password you received before. Thank you!` } },
+    tagih_bukti: { label: "Tagih bukti bayar", use: "Order → Tanpa bukti → Tagih bukti bayar", perProduct: true,
+      vars: ["nama", "produk", "kode_order", "harga"],
+      id: `Halo {nama}, terima kasih sudah order {produk} (no. order {kode_order}).
+
+Bukti pembayaran {harga} untuk order ini belum kami terima. Form order sebelumnya sempat bermasalah sehingga gambar tidak bisa diunggah, mohon maaf ya.
+
+Mohon balas chat ini dengan foto atau screenshot bukti transfer. Terima kasih!`,
+      en: `Hi {nama}, thank you for ordering {produk} (order no. {kode_order}).
+
+We have not received the proof of payment for {harga} for this order yet.
+
+Please reply to this chat with a photo or screenshot of your payment. Thank you!` },
+    pengingat_sebelum: { label: "Pengingat: akan habis", use: "Pengingat → Kirim WhatsApp (sebelum habis)",
+      vars: ["nama", "produk", "berlaku_sampai", "sisa_hari", "link_order"],
+      member: {
+        id: `Halo {nama}, langganan {produk} kamu berakhir pada {berlaku_sampai} (sisa {sisa_hari} hari). Perpanjang sekarang dengan setengah harga. Perpanjangan sebelum habis langsung disambung, jadi sisa hari kamu tidak hilang.
+
+Order perpanjangan: {link_order}
+
+Terima kasih!`,
+        en: `Hi {nama}, your {produk} subscription ends on {berlaku_sampai} ({sisa_hari} days left). Renew now at half price. Renewing early keeps your remaining days.
+
+Renewal order: {link_order}
+
+Thank you!` },
+      toolkit: {
+        id: `Halo {nama}, akses {produk} kamu berakhir pada {berlaku_sampai} (sisa {sisa_hari} hari). Balas pesan ini bila ingin memperpanjang.
+
+Terima kasih!`,
+        en: `Hi {nama}, your {produk} access ends on {berlaku_sampai} ({sisa_hari} days left). Reply to this message if you would like to renew.
+
+Thank you!` } },
+    pengingat_hari_ini: { label: "Pengingat: hari terakhir", use: "Pengingat → Kirim WhatsApp (hari terakhir)",
+      vars: ["nama", "produk", "berlaku_sampai", "link_order"],
+      member: {
+        id: `Halo {nama}, hari ini hari terakhir langganan {produk} kamu ({berlaku_sampai}). Perpanjang sekarang dengan setengah harga. Perpanjangan sebelum habis langsung disambung, jadi sisa hari kamu tidak hilang.
+
+Order perpanjangan: {link_order}
+
+Terima kasih!`,
+        en: `Hi {nama}, today is the last day of your {produk} subscription ({berlaku_sampai}). Renew now at half price.
+
+Renewal order: {link_order}
+
+Thank you!` },
+      toolkit: {
+        id: `Halo {nama}, hari ini hari terakhir akses {produk} kamu ({berlaku_sampai}). Balas pesan ini bila ingin memperpanjang.
+
+Terima kasih!`,
+        en: `Hi {nama}, today is the last day of your {produk} access ({berlaku_sampai}). Reply to this message if you would like to renew.
+
+Thank you!` } },
+    pengingat_habis: { label: "Pengingat: sudah habis", use: "Pengingat → Kirim WhatsApp (sesudah habis)",
+      vars: ["nama", "produk", "berlaku_sampai", "batas_perpanjang", "link_order"],
+      member: {
+        id: `Halo {nama}, langganan {produk} kamu sudah berakhir pada {berlaku_sampai}. Perpanjangan setengah harga masih berlaku sampai {batas_perpanjang}.
+
+Order perpanjangan: {link_order}
+
+Terima kasih!`,
+        en: `Hi {nama}, your {produk} subscription ended on {berlaku_sampai}. Half-price renewal is still available until {batas_perpanjang}.
+
+Renewal order: {link_order}
+
+Thank you!` },
+      toolkit: {
+        id: `Halo {nama}, akses {produk} kamu sudah berakhir pada {berlaku_sampai}. Balas pesan ini bila ingin memperpanjang.
+
+Terima kasih!`,
+        en: `Hi {nama}, your {produk} access ended on {berlaku_sampai}. Reply to this message if you would like to renew.
+
+Thank you!` } },
+    juara: { label: "Ucapan juara teraktif", use: "Membership → Juara teraktif → Ucapkan selamat",
+      vars: ["nama", "peringkat", "periode", "hari_aktif"],
+      id: `Halo {nama}! Selamat, kamu jadi Juara {peringkat} member paling aktif Dzerofour {periode} dengan {hari_aktif} hari aktif. Terima kasih sudah setia memakai Dzerofour Patch!`,
+      en: `Hi {nama}! Congratulations, you are number {peringkat} of the most active Dzerofour members {periode} with {hari_aktif} active days. Thank you for your loyalty to Dzerofour Patch!` },
+    link_lapor: { label: "Cara lapor bug", use: "Laporan Bug → Kirim cara lapor",
+      vars: ["link_paket", "link_form_laporan"],
+      id: `Untuk melaporkan bug Dzerofour:
+1. Unduh paket laporan: {link_paket}
+2. Ekstrak, isi file INFO BUG.txt, taruh screenshot di folder Screenshot dan file lain di folder Lampiran.
+3. ZIP lagi foldernya, lalu unggah di form ini: {link_form_laporan}
+
+Terima kasih sudah membantu!`,
+      en: `To report a Dzerofour bug:
+1. Download the report kit: {link_paket}
+2. Extract it, fill in INFO BUG.txt, put screenshots in the Screenshot folder and other files in the Lampiran folder.
+3. Zip the folder again and upload it in this form: {link_form_laporan}
+
+Thank you for helping!` },
+    laporan_diterima: { label: "Laporan bug dikonfirmasi", use: "Laporan Bug → Kabari (setelah Ini bug)", perProduct: true,
+      vars: ["nama", "kode_laporan", "judul_laporan"],
+      id: `Halo {nama}, terima kasih sudah melaporkan "{judul_laporan}" ({kode_laporan}). Sudah kami cek dan memang bug. Kami sedang memperbaikinya dan akan mengabari lagi setelah selesai.`,
+      en: `Hi {nama}, thank you for reporting "{judul_laporan}" ({kode_laporan}). We checked it and it is a bug. We are working on a fix and will let you know when it is done.` },
+    laporan_fixed: { label: "Laporan bug sudah diperbaiki", use: "Laporan Bug → Kabari (setelah Fixed)", perProduct: true,
+      vars: ["nama", "kode_laporan", "judul_laporan", "catatan"],
+      id: `Halo {nama}, bug yang kamu laporkan ("{judul_laporan}", {kode_laporan}) sudah diperbaiki.
+Catatan: {catatan}
+
+Terima kasih sudah membantu membuat Dzerofour lebih baik!`,
+      en: `Hi {nama}, the bug you reported ("{judul_laporan}", {kode_laporan}) has been fixed.
+Note: {catatan}
+
+Thank you for helping make Dzerofour better!` },
+  };
+  const TPL_VARS = {
+    nama: "nama orangnya", produk: "nama produk", deskripsi: "deskripsi singkat produk", harga: "harga sesuai bahasa (Rupiah / Dolar)",
+    masa_berlaku: "lama akses produk", link_order: "link form order produk", link_info: "website informasi", link_unduh: "link unduh produk",
+    email: "email login", password: "password baru", berlaku_sampai: "tanggal berakhir", daftar_toolkit: "baris Toolkit: …",
+    daftar_unduh: "baris Unduh …: link (satu per produk)", kode_order: "nomor order", sisa_hari: "sisa hari",
+    batas_perpanjang: "batas harga perpanjangan", peringkat: "peringkat juara", periode: "periode juara", hari_aktif: "jumlah hari aktif",
+    link_paket: "link paket ZIP laporan", link_form_laporan: "link Form Lapor Bug", kode_laporan: "kode laporan", judul_laporan: "judul laporan",
+    catatan: "catatan perbaikan",
+  };
+  // Bahasa pesan: Internasional → English, selain itu Indonesia.
+  const langOf = (region) => (region === "internasional" || region === "USD" ? "en" : "id");
+  const regionOfCustomer = (id) => S.members?.find((m) => m.id === id)?.region || null;
+  function tplText(key, lang = "id", product = null) {
+    const t = TPL[key];
+    if (!t) return "";
+    const kind = product ? S.products.find((p) => p.code === product)?.kind : null;
+    const own = (pc) => (S.templates || []).find((x) => x.key === key && x.lang === lang && x.product_code === pc)?.body;
+    return (product && own(product)) || own("") || (kind && t[kind]?.[lang]) || t[lang] || (t.member || {})[lang] || "";
+  }
+  function fillTpl(text, vars) {
+    return String(text).split("\n").map((line) => {
+      let emptied = false;
+      const out = line.replace(/\{([a-z_]+)\}/g, (all, k) => {
+        if (!(k in vars)) return all;
+        const v = vars[k] == null ? "" : String(vars[k]);
+        if (!v.trim()) emptied = true;
+        return v;
+      });
+      return emptied && (/^\s*$/.test(out) || /:\s*$/.test(out)) ? null : out;
+    }).filter((l) => l !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  const tpl = (key, vars, lang = "id", product = null) => fillTpl(tplText(key, lang, product), vars);
+  const priceText = (p, lang) => (lang === "en" ? money("USD", p.price_usd) : money("IDR", p.price_idr));
+  const accessText = (p, lang) => (p.duration_months
+    ? (lang === "en" ? `Valid for ${p.duration_months} months after approval.` : `Berlaku ${p.duration_months} bulan sejak disetujui.`)
+    : (lang === "en" ? "One-time purchase, lifetime access." : "Sekali beli, berlaku selamanya."));
+  const dayText = (d, lang) => (d ? (lang === "en" ? new Date(String(d).slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : fmtDay(d, true)) : "");
+
   // Pesan data login. Member: link unduh Patch. Klien toolkit: link unduh setiap toolkit yang dimiliki.
-  function waAccountText(a) {
-    const member = !!(a.lastDay || a.team);
-    const kits = (a.toolkits || []).map((n) => [n, downloadUrl(productByName(n))]);
-    const lines = [`Halo ${a.name || ""}, akun ${member ? "Dzerofour Patch" : "Dzerofour"} kamu sudah aktif.`, "", `Email: ${a.email}`, `Password: ${a.password}`];
-    if (a.lastDay) lines.push(`Berlaku sampai: ${fmtDay(a.lastDay, true)}`);
-    else if (a.team) lines.push("Berlaku: tanpa batas");
-    if (kits.length) lines.push(`Toolkit: ${kits.map(([n]) => n).join(", ")}${member ? "" : " (berlaku selamanya)"}`);
-    lines.push("");
-    if (member && a.downloadUrl) lines.push(`Unduh Dzerofour Patch: ${a.downloadUrl}`);
-    kits.forEach(([n, url]) => { if (url) lines.push(`Unduh ${n}: ${url}`); });
-    lines.push(member
-      ? "Login di Dzerofour Launcher dengan email dan password di atas. Satu akun hanya bisa aktif di satu PC pada satu waktu. Jangan bagikan password ini ke siapa pun."
-      : "Simpan email dan password di atas untuk login. Satu akun hanya untuk satu orang. Jangan bagikan password ini ke siapa pun.");
-    lines.push("", "Terima kasih sudah bergabung!");
-    return lines.join("\n");
+  function waAccountText(a, lang = "id") {
+    const member = a.member !== undefined ? !!a.member : !!(a.lastDay || a.team);
+    const kits = a.toolkits || [];
+    const downloads = a.downloads || [
+      ...(member && a.downloadUrl ? [{ name: "Dzerofour Patch", kind: "member", url: a.downloadUrl }] : []),
+      ...kits.map((n) => ({ name: n, kind: "toolkit", url: downloadUrl(productByName(n)) })),
+    ];
+    const dl = downloads.filter((x) => x.url).map((x) => `${lang === "en" ? "Download" : "Unduh"} ${x.kind === "member" ? "Dzerofour Patch" : x.name}: ${x.url}`);
+    return tpl(member ? "data_login" : "data_login_klien", {
+      nama: a.name || "", email: a.email, password: a.password,
+      berlaku_sampai: a.lastDay ? dayText(a.lastDay, lang) : a.team ? (lang === "en" ? "no limit" : "tanpa batas") : "",
+      daftar_toolkit: kits.length ? `Toolkit: ${kits.join(", ")}` : "",
+      daftar_unduh: dl.length ? dl.join("\n") + "\n" : "",
+    }, lang);
   }
   // Toolkit milik orang ini yang link unduhnya belum diisi di Produk & Harga.
   const missingLinks = (m) => (m?.toolkits || []).filter((n) => !downloadUrl(productByName(n)));
   function waReminderText(r) {
-    const nama = r.name || "", produk = r.product_name || "Dzerofour Patch", tgl = fmtDay(r.last_day, true);
-    const member = r.product_code === MEMBER_PRODUCT, form = setting("form_url") || "";
-    let t;
-    if (r.days_left > 0) t = `Halo ${nama}, langganan ${produk} kamu berakhir pada ${tgl} (sisa ${r.days_left} hari).`;
-    else if (r.days_left === 0) t = `Halo ${nama}, hari ini hari terakhir langganan ${produk} kamu (${tgl}).`;
-    else t = `Halo ${nama}, langganan ${produk} kamu sudah berakhir pada ${tgl}.`;
-    if (member) {
-      t += r.days_left >= 0
-        ? " Perpanjang sekarang dengan setengah harga. Perpanjangan sebelum habis langsung disambung, jadi sisa hari kamu tidak hilang."
-        : ` Perpanjangan setengah harga masih berlaku sampai ${fmtDay(addDays(r.last_day, 30), true)}.`;
-      if (form) t += `\n\nOrder perpanjangan: ${form}`;
-    } else t += " Balas pesan ini bila ingin memperpanjang.";
-    return t + "\n\nTerima kasih!";
+    const lang = langOf(regionOfCustomer(r.customer_id));
+    const p = S.products.find((x) => x.code === r.product_code);
+    const key = r.days_left > 0 ? "pengingat_sebelum" : r.days_left === 0 ? "pengingat_hari_ini" : "pengingat_habis";
+    return tpl(key, {
+      nama: r.name || "", produk: r.product_name || "Dzerofour Patch", berlaku_sampai: dayText(r.last_day, lang), sisa_hari: r.days_left,
+      batas_perpanjang: dayText(addDays(r.last_day, Number(setting("renewal_grace_days") || 30)), lang), link_order: formUrl(p),
+    }, lang, r.product_code);
+  }
+  // Info produk + link order, untuk tombol Kirim link order.
+  const linkOrderText = (p, lang) => tpl("link_order", {
+    produk: p.name, deskripsi: p.blurb || "", harga: priceText(p, lang), masa_berlaku: accessText(p, lang),
+    link_order: formUrl(p), link_info: setting("info_url") || "",
+  }, lang, p.code);
+
+  async function sendOrderLink(preCode) {
+    const list = S.products.filter((p) => (p.kind === "member" || p.on_sale) && formUrl(p));
+    if (!list.length) return toast("Belum ada produk yang dijual dengan link form.", true);
+    const pick = list.find((p) => p.code === preCode) || list[0];
+    const r = await modal({
+      title: "Kirim link order", wide: true,
+      body: `<div class="row2"><label class="field"><span>Produk</span><select name="product">${list.map((p) =>
+          `<option value="${esc(p.code)}"${p === pick ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+        <label class="field"><span>Bahasa</span><select name="lang"><option value="id">Indonesia (Rupiah)</option><option value="en">English (Dolar)</option></select></label></div>
+        <label class="field"><span>Nomor WhatsApp pembeli <em class="faint">(untuk Buka WhatsApp)</em></span><input type="tel" name="wa" inputmode="tel" placeholder="081234567890"></label>
+        <label class="field"><span>Pesan</span><textarea name="text" rows="12"></textarea>
+          <div class="help">Boleh diubah sebelum dikirim. Isi bawaannya diatur di Pengaturan → Template WhatsApp.</div></label>`,
+      buttons: [{ label: "Tutup", value: null }, { label: "Salin pesan", value: "copy" },
+        { label: "Buka WhatsApp", value: "wa", cls: "wa", submit: true, validate: (d) => (waNumber(d.wa) ? "" : "Isi nomor WhatsApp pembeli, atau pakai Salin pesan.") }],
+      onOpen: (form) => {
+        const el = form.elements;
+        const draw = () => { const p = list.find((x) => x.code === el.product.value); el.text.value = linkOrderText(p, el.lang.value); };
+        el.product.onchange = draw; el.lang.onchange = draw; draw();
+      },
+    });
+    if (!r) return;
+    if (r.value === "copy") copy(r.data.text);
+    else openWa(r.data.wa, r.data.text);
   }
 
   // Kirim data login. Selalu membuat password baru.
@@ -408,7 +671,7 @@
     if (!res) { if (tab) tab.close(); return false; }
     if (via === "email") toast(`Data login terkirim ke ${res.email}.`);
     else {
-      const url = `https://wa.me/${waNumber(res.whatsapp)}?text=${encodeURIComponent(waAccountText(res.account))}`;
+      const url = `https://wa.me/${waNumber(res.whatsapp)}?text=${encodeURIComponent(waAccountText(res.account, langOf(regionOfCustomer(customerId))))}`;
       if (tab) { tab.opener = null; tab.location.href = url; } else window.open(url, "_blank", "noopener");
       toast("WhatsApp dibuka. Tekan kirim di WhatsApp.");
     }
@@ -425,12 +688,13 @@
       body: `${intro ? `<div class="note ok mb">${intro}</div>` : ""}
         <p><b>${esc(m.name || m.email)}</b><br><span class="muted">${esc(m.email)}${m.whatsapp ? " · " + esc(m.whatsapp) : ""}</span></p>
         ${linkNote(m)}
-        <p class="muted">Sistem membuat password baru lalu mengirimkannya. Lewat WhatsApp, pesan sudah terisi otomatis, kamu tinggal menekan kirim di WhatsApp.</p>
-        ${client ? `<p class="help">Klien toolkit dikirimi lewat WhatsApp dulu. Email data login untuk klien toolkit menyusul.</p>` : ""}`,
+        <p class="muted">Sistem membuat password baru lalu mengirimkannya. Lewat WhatsApp, pesan sudah terisi otomatis
+          (${langOf(m.region) === "en" ? "bahasa Inggris, member Internasional" : "bahasa Indonesia"}), kamu tinggal menekan kirim di WhatsApp.
+          Email berisi tombol unduh setiap produk yang dimiliki${client ? " (link unduh toolkit)" : ""}.</p>`,
       buttons: [
         { label: "Nanti saja", value: null },
         ...(m.whatsapp ? [{ label: "Kirim lewat WhatsApp", value: "whatsapp", cls: "wa" }] : []),
-        ...(client ? [] : [{ label: "Kirim lewat Email", value: "email", cls: "primary" }]),
+        { label: "Kirim lewat Email", value: "email", cls: "primary" },
       ],
     });
     if (r) await sendAccount(customerId, r.value);
@@ -439,7 +703,7 @@
   function linkNote(m) {
     const miss = missingLinks(m);
     return miss.length ? `<div class="note warn mb">Link unduh <b>${esc(miss.join(", "))}</b> belum diisi di <b>Produk &amp; Harga</b>,
-      jadi pesannya tidak berisi link unduh toolkit itu. Isi dulu bila klien perlu linknya.</div>` : "";
+      jadi pesan dan emailnya tidak berisi link unduh toolkit itu. Isi dulu bila klien perlu linknya.</div>` : "";
   }
 
   // ════════════════════════════════════════════════════════ halaman
@@ -473,7 +737,7 @@
 
   // ── Menu bawah (HP) & tema ──────────────────────────────
   const TABBAR = ["beranda", "order", "member", "pengingat"];
-  const MORE = [["toolkit", "Toolkit", "tool"], ["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tester Team", "star"],
+  const MORE = [["toolkit", "Toolkit", "tool"], ["laporan", "Laporan Bug", "bug"], ["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tester Team", "star"],
     ["aktivitas", "Aktivitas", "list"], ["pengaturan", "Pengaturan", "sliders"], ["bantuan", "Bantuan", "help"]];
 
   const THEME_KEY = "d04admin.theme";
@@ -668,6 +932,7 @@
     if (d.accounts_unsent_member) todo.push([`Kirim data login ke <b>${d.accounts_unsent_member}</b> member`, "member/belum-kirim", "Buka Membership"]);
     if (d.accounts_unsent_client) todo.push([`Kirim data login ke <b>${d.accounts_unsent_client}</b> klien toolkit`, "toolkit/semua/belum-kirim", "Buka Toolkit"]);
     if (d.reminders_wa) todo.push([`Kirim <b>${d.reminders_wa}</b> pengingat lewat WhatsApp`, "pengingat", "Buka Pengingat"]);
+    if (d.reports_new) todo.push([`Periksa <b>${d.reports_new}</b> laporan bug baru`, "laporan", "Buka Laporan"]);
     if (d.fin_unclosed) todo.push([`Tutup bulan <b>${BULAN_PANJANG[Number(d.fin_unclosed.slice(5)) - 1]} ${d.fin_unclosed.slice(0, 4)}</b> di Keuangan`, `keuangan/rekap/${d.fin_unclosed}`, "Buka Rekap"]);
     if (d.fin_recurring_due) todo.push([`Catat <b>${d.fin_recurring_due}</b> pengeluaran rutin yang jatuh tempo`, "keuangan", "Buka Keuangan"]);
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric" }).format(new Date()));
@@ -677,9 +942,8 @@
     const pendTk = Number(d.orders_pending_toolkit || 0), pendM = Number(d.orders_pending || 0) - pendTk;
     const sales = d.toolkit_sales_30d || {};
     const salesText = Number(sales.USD) ? `${money("IDR", sales.IDR || 0)}<br>${money("USD", sales.USD)}` : money("IDR", sales.IDR || 0);
-    // Link order: Membership dulu, lalu toolkit yang dijual. Sebelum form per toolkit ada, semuanya memakai form yang sama.
+    // Link order: Membership dulu, lalu toolkit yang dijual. Setiap produk punya form sendiri (dibuat Apps Script).
     const linkRows = S.products.filter((p) => p.kind === "member" || p.on_sale).map((p) => [p, formUrl(p)]);
-    const shared = linkRows.filter(([p, u]) => u && !p.form_url).length > 1;
     page().innerHTML = head(`${greet}, ${S.me.name}`, fmtDay(todayWib(), true)) + `
       <div class="grid stats">
         ${stat("order", "Order menunggu", d.orders_pending, d.orders_pending ? `Membership ${pendM} · Toolkit ${pendTk}` : "perlu diperiksa", d.orders_pending)}
@@ -706,10 +970,11 @@
             : `<p class="muted" style="margin:0">Semua pekerjaan sudah beres. Tidak ada yang menunggu.</p>`}
         </div>
         <div class="card pad"><h2>Link order untuk pembeli</h2>
-          ${linkRows.some(([, u]) => u) ? `<p class="muted" style="margin:0 0 10px">Kirim link ini ke pembeli lewat WhatsApp.${shared ? " Untuk sementara semua produk memakai form yang sama; pembeli memilih produknya di form." : ""}</p>
+          ${linkRows.some(([, u]) => u) ? `<p class="muted" style="margin:0 0 10px">Kirim ke pembeli lewat WhatsApp. <b>Kirim link order</b> menyusun pesan berisi info produk, harga, dan link form.</p>
+            <button class="btn wa mb" type="button" data-send-order-link>Kirim link order</button>
             <div class="order-links">${linkRows.map(([p, u]) => `<div class="order-link"><div class="ol-name">${lineBadge(p.kind)} ${esc(p.name)}</div>
               ${u ? `<div class="flex"><input type="text" readonly value="${esc(u)}" style="flex:1"><button class="btn" data-copy="${esc(u)}">Salin</button></div>`
-                : `<span class="faint">Link form belum ada</span>`}</div>`).join("")}</div>
+                : `<span class="faint">Form belum dibuat. Buka Produk &amp; Harga → Perbarui form.</span>`}</div>`).join("")}</div>
             ${toolkitProducts().some((p) => p.on_sale) ? "" : `<p class="help">Belum ada toolkit yang dijual. Toolkit tampil di sini setelah diberi status <b>Dijual</b> di Produk &amp; Harga.</p>`}`
             : `<p class="muted" style="margin:0">Link Form belum tersedia. Pemilik perlu menjalankan setup Apps Script.</p>`}
           ${d.legacy_total ? `<h2 class="mt">Daftar ulang member lama</h2>
@@ -733,9 +998,8 @@
   const orderPrice = (o) => o.status === "approved" ? o.agreed_price : o.list_price;
 
   function waProofText(o) {
-    return [`Halo ${o.name || ""}, terima kasih sudah order ${o.product_name} (no. order ${o.code || "#" + o.id}).`, "",
-      `Bukti pembayaran ${money(o.currency, orderPrice(o))} untuk order ini belum kami terima. Form order sebelumnya sempat bermasalah sehingga gambar tidak bisa diunggah, mohon maaf ya.`, "",
-      "Mohon balas chat ini dengan foto atau screenshot bukti transfer. Terima kasih!"].join("\n");
+    return tpl("tagih_bukti", { nama: o.name || "", produk: o.product_name, kode_order: o.code || "#" + o.id, harga: money(o.currency, orderPrice(o)) },
+      langOf(o.currency), o.product_code);
   }
 
   // Tombol Tagih & Lampirkan untuk order tanpa bukti bayar.
@@ -825,7 +1089,7 @@
   const inOrderLine = (o) => orderLine === "semua" || (o.product_kind || productKind(o.product_code)) === orderLine;
 
   pages.order = async (tab = "menunggu") => {
-    const form = setting("form_url");
+    const form = setting("form_url") || S.products.some((p) => p.form_url);
     // Jumlah per tab dan per lini dari ringkasan semua order (beberapa kolom kecil).
     const statuses = await db.get("orders", "select=status,product_code,proof_paths,list_price,agreed_price").catch(() => []);
     const lineAll = (k) => statuses.filter((x) => k === "semua" || productKind(x.product_code) === k);
@@ -834,7 +1098,7 @@
     const tabs = [["menunggu", "Menunggu", nStatus("pending")], ["tanpa-bukti", "Tanpa bukti", mine.filter(needsProof).length],
       ["disetujui", "Disetujui", nStatus("approved")], ["ditolak", "Ditolak", nStatus("rejected")]];
     const top = head("Order", "Order dari Google Form. Periksa bukti bayar, lalu setujui atau tolak.",
-      form ? `<button class="btn" data-copy="${esc(form)}">Salin link form order</button>` : "") +
+      form ? `<button class="btn wa" data-send-order-link>Kirim link order</button>` : "") +
       `<div class="seg line-pick" role="group" aria-label="Lini">${ORDER_LINES.map(([k, l]) => { const n = lineAll(k).filter((x) => x.status === "pending").length;
         return `<button type="button" class="${k === orderLine ? "on" : ""}" data-order-line="${k}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`; }).join("")}</div>` +
       `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}<span class="n">${Number(n) || 0}</span></button>`).join("")}</div>`;
@@ -903,11 +1167,11 @@
 
   // Jendela bukti bayar. Gambar ditampilkan langsung; PDF (order lama) ditampilkan di dalam panel bila browser
   // mendukung, selain itu (mis. Chrome di HP) bisa diunduh lalu dibuka di HP.
-  async function viewProof(path) {
+  async function viewProof(path, title = "Bukti pembayaran") {
     let url;
     try { url = await signedUrl(path); } catch (e) { return toast(e.message, true); }
     if (!isPdf(path)) {
-      return modal({ title: "Bukti pembayaran", wide: true, body: `<img class="full" src="${esc(url)}" alt="Bukti pembayaran">
+      return modal({ title, wide: true, body: `<img class="full" src="${esc(url)}" alt="${esc(title)}">
         <p class="mt"><a href="${esc(url)}" target="_blank" rel="noopener">Buka gambar di tab baru</a></p>` });
     }
     const inline = navigator.pdfViewerEnabled === true;
@@ -1037,13 +1301,9 @@
     else {
       const prod = S.products.find((p) => p.code === o.product_code);
       const dl = toolkit ? downloadUrl(prod) : "";
-      const text = toolkit
-        ? `Halo ${m?.name || ""}, pembayaran kamu sudah kami terima. ${o.product_name} kamu sudah aktif dan berlaku selamanya.${dl ? `
-
-Unduh ${o.product_name}: ${dl}` : ""}
-
-Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumnya. Terima kasih!`
-        : `Halo ${m?.name || ""}, pembayaran kamu sudah kami terima. ${o.product_name} kamu berlaku sampai ${fmtDay(m?.last_day, true)}. Terima kasih!`;
+      const lang = langOf(o.currency);
+      const text = tpl("kabari", { nama: m?.name || o.name || "", produk: o.product_name, berlaku_sampai: dayText(m?.last_day, lang), link_unduh: dl, kode_order: o.code || "" },
+        lang, o.product_code);
       const r = await modal({
         title: "Order disetujui", body: `<div class="note ok">${until}</div><p class="mt muted">${esc(m?.name || o.name || "Orang ini")} sudah pernah menerima data login, jadi tidak perlu dikirim lagi.</p>
           ${toolkit && !dl ? `<div class="note warn">Link unduh ${esc(o.product_name)} belum diisi di Produk &amp; Harga, jadi pesannya tidak berisi link unduh.</div>` : ""}`,
@@ -1316,7 +1576,9 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
     const rank = d.ranking || [];
     const top = rank.slice(0, 3), rest = rank.slice(3);
     const MEDAL = ["gold", "silver", "bronze"];
-    const waText = (r) => `Halo ${r.name || ""}! Selamat, kamu jadi Juara ${r.rank} member paling aktif Dzerofour ${champPeriodText(champPeriod)} dengan ${r.days} hari aktif. Terima kasih sudah setia memakai Dzerofour Patch!`;
+    const champPeriodEn = (p) => (p === "month" ? `in ${new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: TZ })}` : p === "30d" ? "in the last 30 days" : "of all time");
+    const waText = (r) => { const lang = langOf(r.region);
+      return tpl("juara", { nama: r.name || "", peringkat: r.rank, periode: lang === "en" ? champPeriodEn(champPeriod) : champPeriodText(champPeriod), hari_aktif: r.days }, lang); };
     const podium = (r, i) => `<div class="podium-card ${MEDAL[i]} click" data-member="${r.id}">
         <div class="medal">${r.rank}</div>
         <div class="p-name">${esc(r.name || r.email)}</div>
@@ -1634,27 +1896,62 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
   pages.produk = async () => {
     S.products = await db.get("products", "select=*&order=sort");
     const today = todayWib().replace(/-/g, "");
+    const formCell = (p) => {
+      const u = formUrl(p), open = p.kind === "member" ? true : p.form_open;
+      if (!u || (p.kind === "toolkit" && !p.form_url)) return `<span class="badge warn">Belum dibuat</span>`;
+      return `<span class="badge ${open === false ? "" : "ok"}">${open === false ? "Ditutup" : "Terbuka"}</span>
+        <div class="cell-sub"><a href="${esc(u)}" target="_blank" rel="noopener">Buka</a> · <a href="#" data-copy="${esc(u)}">Salin</a></div>`;
+    };
     const table = (kind) => { const list = S.products.map((p, i) => [p, i]).filter(([p]) => p.kind === kind); return `
       <h2 class="line-head ${kind === "member" ? "lm" : "lt"}">${kind === "member" ? "Membership" : "Toolkit"}</h2>
       <div class="card table-wrap mb">${list.length ? `<table class="list"><thead><tr><th>Produk</th><th class="num">Harga</th>${kind === "member" ? `<th class="num">Perpanjangan</th>` : ""}<th>Lama akses</th>
-        <th>Kode order</th><th>Link unduh</th><th>Status</th><th></th></tr></thead><tbody>
+        <th>Kode order</th><th>Link unduh</th><th>Form order</th><th>Status</th><th></th></tr></thead><tbody>
         ${list.map(([p, i]) => `<tr><td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub mono">${esc(p.code)}</div></td>
           <td class="num nowrap">${money("IDR", p.price_idr)}<div class="cell-sub">${money("USD", p.price_usd)}</div></td>
           ${kind === "member" ? `<td class="num nowrap">${p.renew_idr == null ? `<span class="faint">—</span>` : `${money("IDR", p.renew_idr)}<div class="cell-sub">${money("USD", p.renew_usd)}</div>`}</td>` : ""}
           <td>${p.duration_months ? `${p.duration_months} bulan` : "Selamanya"}</td>
           <td class="nowrap"><span class="badge mono">${esc(p.order_prefix || "D04")}</span><div class="cell-sub mono">${esc(p.order_prefix || "D04")}-${today}-001</div></td>
           <td>${downloadUrl(p) ? `<span class="badge ok">Ada</span>` : `<span class="badge warn">Belum diisi</span>`}</td>
+          <td class="nowrap">${formCell(p)}</td>
           <td>${p.on_sale ? `<span class="badge ok">Dijual</span>` : `<span class="badge">Tidak dijual</span>`}</td>
           <td class="right"><button class="btn sm" data-product="${i}">Ubah</button></td></tr>`).join("")}
       </tbody></table>` : empty("Belum ada produk")}</div>`; };
     page().innerHTML = head("Produk & Harga", "Harga baru berlaku untuk order berikutnya. Order lama tidak berubah.",
-      `<button class="btn primary" id="new-toolkit">Tambah toolkit</button>`) + `
-      <div class="note mb">Pilihan produk di Google Form diperbarui otomatis setiap pagi pukul 08.00. Hanya produk berstatus <b>Dijual</b> yang tampil di Form.
+      `<button class="btn" id="sync-forms">Perbarui form</button><button class="btn primary" id="new-toolkit">Tambah toolkit</button>`) + `
+      <div class="note mb"><b>Form order dibuat otomatis.</b> Setiap kali produk disimpan, sistem membuat atau memperbarui Google Form produk itu
+        (judul, harga, deskripsi). Toolkit <b>Dijual</b> = form menerima order; tidak dijual = form ditutup. Link form langsung muncul di Beranda dan di pesan Kirim link order.
         Setiap produk punya <b>kode order</b> sendiri; kode order lama tidak berubah.</div>
       ${table("member")}${table("toolkit")}`;
     $$("[data-product]").forEach((b) => b.onclick = () => productDialog(S.products[Number(b.dataset.product)]));
     $("#new-toolkit").onclick = () => productDialog(null);
+    $("#sync-forms").onclick = (e) => syncFormsNow(e.currentTarget);
   };
+
+  // Meminta Apps Script membuat/memperbarui semua Google Form sekarang juga (10–60 detik).
+  let syncingForms = false;
+  async function syncFormsNow(btn) {
+    if (syncingForms) return toast("Google Form sedang diperbarui. Tunggu sebentar.");
+    syncingForms = true;
+    toast("Memperbarui Google Form… biasanya 10–60 detik.");
+    try {
+      const res = await busy(btn, () => db.fn("admin-account", { action: "sync_forms" }));
+      if (!res) return false;
+      const [products, settings] = await Promise.all([db.get("products", "select=*&order=sort"), db.get("settings", "select=key,value")]);
+      S.products = products;
+      S.settings = Object.fromEntries(settings.map((r) => [r.key, r.value]));
+      const made = (res.forms || []).filter((f) => f.created);
+      toast(made.length ? `Google Form diperbarui. ${made.length} form baru dibuat.` : "Google Form sudah diperbarui.");
+      // Form baru adalah salinan Form Membership; Google meminta folder upload bukti bayarnya dipulihkan sekali.
+      if (made.length) modal({
+        title: "Satu langkah lagi untuk form baru",
+        body: `<p style="margin-top:0">Form baru belum bisa menerima bukti bayar sampai folder upload-nya dipulihkan. Lakukan sekali untuk setiap form, dengan akun Google pemilik:</p>
+          <ol><li>Buka link di bawah.</li><li>Klik <b>Dipublikasikan</b> di kanan atas.</li><li>Di kotak <b>Folder Upload File tidak ada</b>, klik <b>Pulihkan</b>.</li></ol>
+          ${made.map((f) => `<p><b>${esc(f.name || f.code)}</b><br>${f.edit ? `<a href="${esc(f.edit)}" target="_blank" rel="noopener">Buka form untuk diedit</a>` : "Buka dari Google Drive pemilik."}</p>`).join("")}`,
+      });
+      if (["produk", "beranda", "laporan", "pengaturan"].includes(current.name)) rerender(true);
+      return true;
+    } finally { syncingForms = false; }
+  }
 
   async function productDialog(p) {
     const isNew = !p;
@@ -1669,18 +1966,20 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
         <label class="field"><span>Perpanjangan Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="renew_usd" value="${v(p.renew_usd)}"></div></label></div>
         <div class="help" style="margin:-6px 0 12px">Kosongkan harga perpanjangan bila produk ini tidak punya harga perpanjangan.</div>` : ""}
         <label class="field"><span>Lama akses (bulan)</span><input type="text" inputmode="numeric" name="duration_months" value="${v(p.duration_months)}" placeholder="Kosong = selamanya"></label>
+        <label class="field"><span>Deskripsi singkat <em class="faint">(opsional)</em></span><textarea name="blurb" rows="3" maxlength="600" placeholder="Contoh: Ubah wajah pemain PES dengan sekali klik.">${v(p.blurb)}</textarea>
+          <div class="help">Tampil di Google Form produk ini dan di pesan Kirim link order.</div></label>
         <div class="row2"><label class="field"><span>Awalan kode order</span><input type="text" name="order_prefix" value="${v(p.order_prefix || (isNew ? "" : "D04"))}" maxlength="8" autocapitalize="characters" placeholder="Contoh: FACE">
           <div class="help">Huruf besar dan angka, paling banyak 8. Contoh kode: <span class="mono">${esc(p.order_prefix || "FACE")}-${todayWib().replace(/-/g, "")}-001</span>. Kode order lama tidak berubah.</div></label>
         <label class="field"><span>Link unduh</span><input type="url" name="download_url" value="${v(p.download_url || (p.kind === "member" ? setting("download_url") : ""))}" placeholder="https://…">
-          <div class="help">Dicantumkan di pesan data login${p.kind === "toolkit" ? " untuk klien toolkit ini" : ""}.</div></label></div>
-        <label class="field"><span>Link form order <em class="faint">(bila produk ini punya form sendiri)</em></span><input type="url" name="form_url" value="${v(p.form_url)}" placeholder="Kosong = memakai form order utama">
-          <div class="help">Nanti diisi otomatis oleh Apps Script. Kosong berarti pembeli memakai form order utama.</div></label>
-        <label class="choice"><input type="checkbox" name="on_sale" value="1"${p.on_sale ? " checked" : ""}><span><b>Dijual</b><br><span class="muted">Tampil sebagai pilihan di Google Form.</span></span></label>`,
+          <div class="help">Dicantumkan di pesan dan email data login${p.kind === "toolkit" ? " untuk klien toolkit ini" : ""}.</div></label></div>
+        ${formUrl(p) && !isNew ? `<div class="field"><span>Form order</span><div class="flex"><input type="text" readonly value="${esc(formUrl(p))}" style="flex:1"><button class="btn" type="button" data-copy="${esc(formUrl(p))}">Salin</button></div>
+          <div class="help">Dibuat dan diperbarui otomatis setiap produk disimpan.</div></div>` : ""}
+        <label class="choice"><input type="checkbox" name="on_sale" value="1"${p.on_sale ? " checked" : ""}><span><b>Dijual</b><br><span class="muted">${p.kind === "member" ? "Tampil di Link order." : "Form order menerima order. Bila tidak dijual, form ditutup dengan pesan \"sedang tidak dijual\"."}</span></span></label>`,
       buttons: [{ label: "Batal", value: null }, {
         label: "Simpan", value: true, cls: "primary", submit: true,
         validate: (x) => !String(x.name || "").trim() ? "Isi nama produk." : parseMoney("IDR", x.price_idr) === null ? "Isi harga Rupiah." : parseMoney("USD", x.price_usd) === null ? "Isi harga USD."
           : String(x.order_prefix || "").trim() && !/^[A-Za-z0-9]{1,8}$/.test(String(x.order_prefix).trim()) ? "Awalan kode order hanya huruf dan angka, paling banyak 8."
-          : [x.download_url, x.form_url].some((u) => String(u || "").trim() && !/^https?:\/\//i.test(String(u).trim())) ? "Link harus diawali https://" : "",
+          : String(x.download_url || "").trim() && !/^https?:\/\//i.test(String(x.download_url).trim()) ? "Link harus diawali https://" : "",
       }],
     });
     if (!r) return;
@@ -1693,13 +1992,270 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
       price_idr: parseMoney("IDR", x.price_idr), price_usd: parseMoney("USD", x.price_usd),
       renew_idr: parseMoney("IDR", x.renew_idr), renew_usd: parseMoney("USD", x.renew_usd),
       duration_months: months ? Number(months) : null, on_sale: !!x.on_sale, sort: p.sort,
-      order_prefix: String(x.order_prefix || "").trim().toUpperCase(), download_url: String(x.download_url || "").trim(), form_url: String(x.form_url || "").trim(),
+      order_prefix: String(x.order_prefix || "").trim().toUpperCase(), download_url: String(x.download_url || "").trim(), blurb: String(x.blurb || "").trim(),
     } }).then(() => true));
     if (ok) {
       toast("Produk disimpan.");
       db.get("settings", "select=key,value").then((rows) => { S.settings = Object.fromEntries(rows.map((r) => [r.key, r.value])); }).catch(() => {});
-      rerender();
+      await rerender(true);
+      syncFormsNow($("#sync-forms"));
     }
+  }
+
+  // ── Laporan bug ─────────────────────────────────────────
+  const REPORT_STATUS = { baru: ["Baru", "warn"], bug: ["Bug", "danger"], fixed: ["Fixed", "ok"], dihapus: ["Dihapus", ""] };
+  const REPORT_TABS = [["baru", "Baru"], ["bug", "Bug"], ["fixed", "Fixed"], ["dihapus", "Dihapus"], ["semua", "Semua"]];
+  const INFO_LABELS = [["produk", "Produk (di file)"], ["versi_launcher", "Versi launcher"], ["versi_patch", "Versi patch"], ["versi_game", "Versi game"],
+    ["perangkat", "Perangkat"], ["tanggal", "Tanggal kejadian"], ["langkah", "Langkah kejadian"], ["terjadi", "Yang terjadi"], ["seharusnya", "Yang seharusnya"], ["catatan", "Catatan lain"]];
+  const REPORT_KEEP_DAYS = 30;
+  let reportQuery = "";
+  const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toLocaleString("id-ID", { maximumFractionDigits: 1 })} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${Number(n) || 0} B`);
+  const adminName = (id) => S.admins[id]?.name || "Admin";
+
+  pages.laporan = async (tab = "baru") => {
+    const rows = await db.get("bug_reports", "select=*&order=submitted_at.desc&limit=300");
+    const inTab = (r) => (tab === "semua" ? r.status !== "dihapus" : r.status === tab);
+    const count = (k) => rows.filter((r) => (k === "semua" ? r.status !== "dihapus" : r.status === k)).length;
+    const urls = await db.sign(rows.filter(inTab).flatMap((r) => r.image_paths || [])).catch(() => ({}));
+    const kit = setting("report_kit_url"), form = setting("report_form_url");
+    page().innerHTML = head("Laporan Bug", "Laporan dari Form Lapor Bug. Periksa isinya, konfirmasi bila memang bug, lalu tandai Fixed setelah diperbaiki.",
+      `${form && kit ? `<button class="btn wa" id="send-report-how">Kirim cara lapor</button>` : ""}${form ? `<button class="btn" data-copy="${esc(form)}">Salin link form</button>` : ""}`)
+      + (form ? "" : `<div class="note warn mb">Form Lapor Bug belum dibuat. Buka <b>Produk &amp; Harga</b>, lalu klik <b>Perbarui form</b>.</div>`)
+      + `<div class="toolbar"><div class="search">${ic("search")}<input type="text" id="report-search" inputmode="search" enterkeyhint="search" placeholder="Cari kode, judul, nama, atau isi laporan" value="${esc(reportQuery)}"></div></div>
+      <div class="tabs">${REPORT_TABS.map(([k, l]) => `<button class="tab${k === tab ? " active" : ""}" data-go="laporan/${k}">${l}<span class="n">${count(k)}</span></button>`).join("")}</div>
+      ${tab === "dihapus" ? `<div class="note mb">Laporan yang dihapus bisa dipulihkan selama ${REPORT_KEEP_DAYS} hari. Sesudah itu laporan dan screenshot-nya terhapus permanen; file ZIP-nya di Sampah Google Drive juga terhapus otomatis.</div>` : ""}
+      <div id="report-list"></div>`;
+    const draw = () => {
+      const q = reportQuery.trim().toLowerCase();
+      const list = rows.filter(inTab).filter((r) => !q || [r.code, r.title, r.name, r.email, r.product_label, r.info_text].join(" ").toLowerCase().includes(q));
+      $("#report-list").innerHTML = list.length ? `<div class="orders">${list.map((r) => reportCard(r, urls)).join("")}</div>`
+        : `<div class="card">${empty(q ? "Tidak ada yang cocok" : tab === "baru" ? "Tidak ada laporan baru" : "Belum ada laporan di sini", q ? "Coba kata kunci lain." : tab === "baru" ? "Laporan dari Form Lapor Bug muncul di sini." : "")}</div>`;
+    };
+    draw();
+    $("#report-search").addEventListener("input", debounce((e) => { reportQuery = e.target.value; draw(); }, 150));
+    const how = $("#send-report-how");
+    if (how) how.onclick = () => sendReportHow();
+  };
+
+  function reportCard(r, urls) {
+    const [sl, sc] = REPORT_STATUS[r.status] || [r.status, ""];
+    const prod = r.product_code ? S.products.find((p) => p.code === r.product_code) : null;
+    const info = r.info || {};
+    const fields = INFO_LABELS.filter(([k]) => info[k]).map(([k, l]) => `<dt>${l}</dt><dd class="pre">${esc(info[k])}</dd>`).join("");
+    const shots = (r.image_paths || []).map((p) => `<button type="button" class="proof" data-report-image="${esc(p)}" title="Lihat screenshot"${urls[p] ? ` style="background-image:url('${esc(urls[p])}')"` : ""}>${urls[p] ? "" : "Gambar"}</button>`).join("");
+    const files = (r.files || []).filter((f) => !f.image);
+    const notified = r.notified || {};
+    const purgeDay = r.removed_at ? addDays(dayKey(r.removed_at), REPORT_KEEP_DAYS) : null;
+    const timeline = [
+      r.confirmed_at && `Dikonfirmasi bug oleh ${esc(adminName(r.confirmed_by))}, ${fmtDateTime(r.confirmed_at)}`,
+      r.fixed_at && `Fixed oleh ${esc(adminName(r.fixed_by))}, ${fmtDateTime(r.fixed_at)}`,
+      notified.bug && `Pelapor dikabari (bug) ${fmtDateTime(notified.bug)}`,
+      notified.fixed && `Pelapor dikabari (fixed) ${fmtDateTime(notified.fixed)}`,
+      r.removed_at && `Dihapus oleh ${esc(adminName(r.removed_by))}, ${fmtDateTime(r.removed_at)}`,
+    ].filter(Boolean);
+    const act = (k, l, cls = "") => `<button class="btn ${cls}" data-report-act="${k}" data-id="${r.id}">${l}</button>`;
+    const wa = !!r.whatsapp;
+    const actions = r.status === "baru" ? act("bug", "Ini bug", "primary") + act("fixed", "Fixed") + act("hapus", "Remove", "danger")
+      : r.status === "bug" ? act("fixed", "Fixed", "primary") + (wa ? act("kabari-bug", notified.bug ? "Kabari lagi" : "Kabari pelapor", "wa") : "") + act("baru", "Bukan bug", "ghost") + act("hapus", "Remove", "danger")
+      : r.status === "fixed" ? (wa ? act("kabari-fixed", notified.fixed ? "Kabari lagi" : "Kabari sudah diperbaiki", "wa") : "") + act("bug", "Buka lagi") + act("hapus", "Remove", "danger")
+      : act("pulihkan", "Pulihkan", "primary");
+    return `<div class="card order report" data-report="${r.id}">
+      <div class="body">
+        <div class="top"><span class="badge mono">${esc(r.code)}</span><span class="badge ${sc}">${sl}</span>${prod ? lineBadge(prod.kind) : ""}<span class="faint">${ago(r.submitted_at)}</span></div>
+        <div class="who">${esc(r.title)}</div>
+        <dl>
+          <dt>Pelapor</dt><dd>${r.customer_id ? `<a href="#" data-member="${r.customer_id}">${esc(r.name || r.email)}</a>` : esc(r.name || r.email)}
+            ${r.customer_id ? "" : ` <span class="badge">Bukan pelanggan</span>`}<div class="cell-sub">${esc(r.email)}</div></dd>
+          <dt>WhatsApp</dt><dd>${wa ? `${esc(r.whatsapp)} <button class="btn ghost sm" data-wa="${esc(r.whatsapp)}">Chat</button>` : "—"}</dd>
+          <dt>Produk</dt><dd>${esc(prod?.name || r.product_label || "—")}</dd>
+          ${fields}
+          ${r.fix_note && r.status === "fixed" ? `<dt>Catatan perbaikan</dt><dd>${esc(r.fix_note)}</dd>` : ""}
+        </dl>
+        ${shots ? `<div class="proofs">${shots}</div>` : ""}
+        ${files.length ? `<div class="report-files"><span class="muted">Lampiran:</span> ${files.map((f) => `<span class="badge" title="${esc(f.name)}">${esc(String(f.name).split("/").pop())} · ${fileSize(f.size)}</span>`).join(" ")}</div>` : ""}
+        ${r.note ? `<div class="note warn mt">${esc(r.note)}</div>` : ""}
+        ${r.info_text ? `<details class="mt"><summary>Isi INFO BUG.txt</summary><pre class="info-text">${esc(r.info_text)}</pre></details>` : ""}
+      </div>
+      <div class="decide">
+        ${r.drive_url ? `<a class="btn" href="${esc(r.drive_url)}" target="_blank" rel="noopener">${ic("download")}Buka ZIP di Drive</a>
+          <div class="help">${esc(r.zip_name || "")}${r.zip_size ? ` · ${fileSize(r.zip_size)}` : ""}. Terbuka untuk akun Google pemilik dan yang diberi akses folder.</div>` : ""}
+        ${actions}
+        ${r.status === "dihapus" && purgeDay ? `<div class="help">Terhapus permanen ${fmtDay(purgeDay, true)}.</div>` : ""}
+        ${timeline.length ? `<div class="help">${timeline.join("<br>")}</div>` : ""}
+      </div>
+    </div>`;
+  }
+
+  const reportLang = (r) => langOf(regionOfCustomer(r.customer_id));
+  const reportWaText = (r, kind) => tpl(kind === "bug" ? "laporan_diterima" : "laporan_fixed",
+    { nama: r.name || "", kode_laporan: r.code, judul_laporan: r.title, catatan: r.fix_note || "" }, reportLang(r), r.product_code);
+  // ZIP di Google Drive ikut dibuang/dikembalikan. Bila gagal, Apps Script menyamakannya besok pagi.
+  const reportDrive = (id) => db.fn("admin-account", { action: "report_drive", reportId: id })
+    .catch((e) => toast(e.message || String(e), true));
+
+  async function kabariReport(r, kind, btn) {
+    if (!openWa(r.whatsapp, reportWaText(r, kind))) return false;
+    await busy(btn, () => db.rpc("report_mark_notified", { p_id: r.id, p_kind: kind }));
+    return true;
+  }
+
+  async function reportAct(id, act, btn) {
+    const r = (await db.get("bug_reports", `id=eq.${id}`))[0];
+    if (!r) return toast("Laporan tidak ditemukan.", true);
+    const setStatus = (status, note) => busy(btn, () => db.rpc("report_set_status", { p_id: id, p_status: status, p_note: note ?? null }));
+    if (act === "bug") {
+      const res = await setStatus("bug");
+      if (!res) return;
+      toast(`${r.code} dikonfirmasi sebagai bug.`);
+      if (res.whatsapp && !(res.notified || {}).bug) {
+        const k = await modal({ title: "Kabari pelapor?", body: `<p>Beri tahu <b>${esc(res.name || res.email)}</b> bahwa laporannya memang bug dan sedang diperbaiki.</p>`,
+          buttons: [{ label: "Nanti saja", value: null }, { label: "Kabari lewat WhatsApp", value: true, cls: "wa", submit: true }] });
+        if (k) await kabariReport(res, "bug");
+      }
+    } else if (act === "fixed") {
+      const f = await modal({ title: `Tandai ${r.code} sudah diperbaiki?`,
+        body: `<p class="muted" style="margin-top:0">${esc(r.title)}</p>
+          <label class="field"><span>Catatan perbaikan <em class="faint">(opsional)</em></span><input type="text" name="note" maxlength="300" placeholder="Contoh: Diperbaiki di Dzerofour Launcher 1.0.2">
+            <div class="help">Ikut dikirim di pesan WhatsApp ke pelapor.</div></label>`,
+        buttons: [{ label: "Batal", value: null }, { label: "Fixed", value: true, cls: "primary", submit: true }] });
+      if (!f) return;
+      const res = await setStatus("fixed", f.data.note);
+      if (!res) return;
+      toast(`${r.code} ditandai Fixed.`);
+      if (res.whatsapp) {
+        const k = await modal({ title: "Kabari pelapor?", body: `<p>Beri tahu <b>${esc(res.name || res.email)}</b> bahwa bug yang dilaporkannya sudah diperbaiki.</p>`,
+          buttons: [{ label: "Nanti saja", value: null }, { label: "Kabari lewat WhatsApp", value: true, cls: "wa", submit: true }] });
+        if (k) await kabariReport(res, "fixed");
+      }
+    } else if (act === "hapus") {
+      if (!(await confirmBox(`Hapus ${r.code}?`, `Laporan pindah ke <b>Dihapus</b> dan bisa dipulihkan selama ${REPORT_KEEP_DAYS} hari. File ZIP-nya di Google Drive ikut dibuang ke Sampah.`, "Remove", true))) return;
+      if (!(await setStatus("dihapus"))) return;
+      toast(`${r.code} dihapus.`);
+      reportDrive(id);
+    } else if (act === "pulihkan") {
+      if (!(await setStatus("pulihkan"))) return;
+      toast(`${r.code} dipulihkan.`);
+      reportDrive(id);
+    } else if (act === "baru") {
+      if (!(await setStatus("baru"))) return;
+      toast(`${r.code} kembali ke Baru.`);
+    } else if (act === "kabari-bug" || act === "kabari-fixed") {
+      await kabariReport(r, act.slice(7), btn);
+    }
+    changed();
+    if (current.name === "laporan") rerender(true);
+  }
+
+  async function sendReportHow() {
+    const r = await modal({
+      title: "Kirim cara lapor bug", wide: true,
+      body: `<div class="row2"><label class="field"><span>Bahasa</span><select name="lang"><option value="id">Indonesia</option><option value="en">English</option></select></label>
+        <label class="field"><span>Nomor WhatsApp <em class="faint">(untuk Buka WhatsApp)</em></span><input type="tel" name="wa" inputmode="tel" placeholder="081234567890"></label></div>
+        <label class="field"><span>Pesan</span><textarea name="text" rows="9"></textarea></label>`,
+      buttons: [{ label: "Tutup", value: null }, { label: "Salin pesan", value: "copy" },
+        { label: "Buka WhatsApp", value: "wa", cls: "wa", submit: true, validate: (d) => (waNumber(d.wa) ? "" : "Isi nomor WhatsApp, atau pakai Salin pesan.") }],
+      onOpen: (form) => {
+        const el = form.elements;
+        const draw = () => { el.text.value = tpl("link_lapor", { link_paket: setting("report_kit_url") || "", link_form_laporan: setting("report_form_url") || "" }, el.lang.value); };
+        el.lang.onchange = draw; draw();
+      },
+    });
+    if (!r) return;
+    if (r.value === "copy") copy(r.data.text); else openWa(r.data.wa, r.data.text);
+  }
+
+  // ── Template WhatsApp ───────────────────────────────────
+  const tplBuiltin = (key, lang, product) => {
+    const t = TPL[key], kind = product ? S.products.find((p) => p.code === product)?.kind : null;
+    return (kind && t[kind]?.[lang]) || t[lang] || (t.member || {})[lang] || "";
+  };
+  const tplSplit = (key) => !!(TPL[key].member || TPL[key].toolkit);
+  const tplProducts = (key) => (tplSplit(key) || TPL[key].perProduct ? S.products : []);
+  const tplOwn = (key, lang, product) => (S.templates || []).find((x) => x.key === key && x.lang === lang && x.product_code === (product || ""));
+  function tplSample(product, lang) {
+    const p = S.products.find((x) => x.code === product) || S.products.find((x) => x.kind === "toolkit") || S.products[0] || {};
+    const en = lang === "en";
+    return {
+      nama: "Budi", produk: p.name || "Dzerofour Patch Exclusive Member", deskripsi: p.blurb || "", harga: p.code ? priceText(p, lang) : "",
+      masa_berlaku: p.code ? accessText(p, lang) : "", link_order: formUrl(p) || "https://forms.gle/…", link_info: setting("info_url") || "",
+      link_unduh: downloadUrl(p) || "https://…", email: "budi@gmail.com", password: "Ab3dEf6hJk9m", berlaku_sampai: dayText("2027-12-08", lang),
+      daftar_toolkit: "Toolkit: PES Face Toolkit", daftar_unduh: `${en ? "Download" : "Unduh"} PES Face Toolkit: https://…\n`, kode_order: `${p.order_prefix || "D04"}-20261209-001`,
+      sisa_hari: 7, batas_perpanjang: dayText("2028-01-07", lang), peringkat: 1, periode: en ? "in December 2026" : "bulan Desember 2026", hari_aktif: 25,
+      link_paket: setting("report_kit_url") || "https://drive.google.com/…", link_form_laporan: setting("report_form_url") || "https://forms.gle/…",
+      kode_laporan: "BUG-20261209-001", judul_laporan: en ? "Launcher closes when pressing Play" : "Launcher keluar saat menekan Play", catatan: en ? "Fixed in version 1.0.2" : "Diperbaiki di versi 1.0.2",
+    };
+  }
+
+  pages.template = async () => {
+    S.templates = await db.get("wa_templates", "select=key,lang,product_code,body,updated_at").catch(() => []);
+    const owner = S.me?.role === "owner";
+    page().innerHTML = head("Template WhatsApp", "Pesan yang terisi otomatis saat admin menekan tombol WhatsApp. Template berlaku untuk semua produk, jadi toolkit baru langsung ikut.",
+      `<button class="btn" data-go="pengaturan">${ic("back")}Pengaturan</button>`)
+      + (owner ? "" : `<div class="note mb">Hanya pemilik yang bisa mengubah template. Admin bisa melihat isinya.</div>`)
+      + `<div class="card table-wrap"><table class="list"><thead><tr><th>Template</th><th>Dipakai di</th><th>Isi</th><th></th></tr></thead><tbody>
+        ${Object.entries(TPL).map(([k, t]) => { const own = (S.templates || []).filter((x) => x.key === k);
+          return `<tr><td><div class="cell-main">${esc(t.label)}</div></td><td class="cell-sub">${esc(t.use)}</td>
+            <td>${own.length ? `<span class="badge info">Diubah (${own.length})</span>` : `<span class="badge">Bawaan</span>`}</td>
+            <td class="right"><button class="btn sm" data-tpl="${k}">${owner ? "Ubah" : "Lihat"}</button></td></tr>`; }).join("")}
+        </tbody></table></div>
+        <p class="help">Isian seperti <span class="mono">{nama}</span> diganti otomatis. Baris yang isiannya kosong (misalnya link unduh yang belum diisi) dibuang.
+          Tanda <span class="mono">*teks*</span> menjadi tebal di WhatsApp. Setiap template punya versi Indonesia dan English; bahasanya dipilih dari wilayah orangnya
+          (Internasional = English).</p>`;
+    $$("[data-tpl]").forEach((b) => b.onclick = () => templateDialog(b.dataset.tpl, owner));
+  };
+
+  async function templateDialog(key, owner) {
+    const t = TPL[key], prods = tplProducts(key), split = tplSplit(key);
+    const drafts = {};
+    const first = split ? (prods.find((p) => p.kind === "member") || prods[0])?.code || "" : "";
+    const r = await modal({
+      title: t.label, wide: true,
+      body: `<p class="muted" style="margin-top:0">${esc(t.use)}</p>
+        <div class="row2"><label class="field"><span>Bahasa</span><select name="lang"><option value="id">Indonesia</option><option value="en">English</option></select></label>
+        ${prods.length ? `<label class="field"><span>Berlaku untuk</span><select name="product">${split ? "" : `<option value="">Semua produk</option>`}
+          ${prods.map((p) => `<option value="${esc(p.code)}"${p.code === first ? " selected" : ""}>${split ? "" : "Khusus "}${esc(p.name)}</option>`).join("")}</select>
+          <div class="help">${split ? "Membership dan toolkit punya isi bawaan sendiri." : "Versi khusus menggantikan versi umum untuk satu produk."}</div></label>` : `<input type="hidden" name="product" value="">`}</div>
+        <label class="field"><span>Isi pesan <em class="faint" data-tpl-state></em></span><textarea name="body" rows="12"${owner ? "" : " readonly"}></textarea></label>
+        <div class="tpl-vars">${t.vars.map((v) => `<button type="button" class="chip" data-var="${v}" title="${esc(TPL_VARS[v] || "")}"${owner ? "" : " disabled"}>{${v}}</button>`).join("")}</div>
+        <div class="field"><span class="muted" style="font-size:13px">Contoh hasil</span><pre class="tpl-preview"></pre></div>`,
+      buttons: owner ? [{ label: "Tutup", value: null }, { label: "Kembalikan bawaan", value: "reset" }, { label: "Simpan", value: "save", cls: "primary", submit: true }]
+        : [{ label: "Tutup", value: null }],
+      onOpen: (form) => {
+        const el = form.elements, state = form.querySelector("[data-tpl-state]"), prev = form.querySelector(".tpl-preview");
+        const combo = () => `${el.lang.value}|${el.product.value}`;
+        const show = () => {
+          const lang = el.lang.value, product = el.product.value, own = tplOwn(key, lang, product);
+          el.body.value = drafts[combo()] ?? (own ? own.body : tplText(key, lang, product || null));
+          state.textContent = drafts[combo()] !== undefined ? "(belum disimpan)" : own ? "(diubah pemilik)" : "(bawaan)";
+          preview();
+        };
+        const preview = () => { prev.textContent = fillTpl(el.body.value, tplSample(el.product.value, el.lang.value)); };
+        el.lang.onchange = show;
+        if (el.product.tagName === "SELECT") el.product.onchange = show;
+        el.body.addEventListener("input", () => { drafts[combo()] = el.body.value; state.textContent = "(belum disimpan)"; preview(); });
+        form.querySelectorAll("[data-var]").forEach((b) => b.onclick = () => {
+          const ta = el.body, ins = `{${b.dataset.var}}`, a = ta.selectionStart ?? ta.value.length, z = ta.selectionEnd ?? a;
+          ta.value = ta.value.slice(0, a) + ins + ta.value.slice(z); ta.focus(); ta.setSelectionRange(a + ins.length, a + ins.length);
+          ta.dispatchEvent(new Event("input"));
+        });
+        form._combo = combo;
+        show();
+      },
+    });
+    if (!r || !owner) return;
+    const save = r.value === "reset" ? { [`${r.data.lang}|${r.data.product}`]: "" } : { ...drafts, [`${r.data.lang}|${r.data.product}`]: r.data.body };
+    const work = Object.entries(save).map(([c, body]) => {
+      const [lang, product] = c.split("|");
+      // Sama persis dengan bawaan = tidak perlu disimpan sebagai ubahan.
+      const same = String(body).trim() === tplBuiltin(key, lang, product || null).trim() && !product;
+      return { lang, product, body: same ? "" : body };
+    }).filter((w) => w.body !== "" || tplOwn(key, w.lang, w.product));
+    if (!work.length) return toast("Tidak ada yang berubah.");
+    const ok = await busy(null, async () => {
+      for (const w of work) await db.rpc("save_wa_template", { p_key: key, p_lang: w.lang, p_product: w.product, p_body: w.body });
+      return true;
+    });
+    if (ok) { toast(r.value === "reset" ? "Template kembali ke isi bawaan." : "Template disimpan."); rerender(true); }
   }
 
   // ── Tim ─────────────────────────────────────────────────
@@ -1730,11 +2286,14 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
     "keuangan.buka-bulan": "Keuangan: membuka kembali bulan", "keuangan.tutup-buku": "Keuangan: Tutup Buku", "keuangan.buka-buku": "Keuangan: membuka kembali tahun",
     "keuangan.akun": "Keuangan: mengubah akun kas", "keuangan.kategori": "Keuangan: mengubah kategori", "keuangan.rutin": "Keuangan: pengeluaran rutin",
     "keuangan.rutin-lewati": "Keuangan: melewati pengeluaran rutin", "keuangan.impor": "Keuangan: impor transaksi",
+    "template.simpan": "Mengubah template WhatsApp", "form.perbarui": "Memperbarui Google Form", "laporan.masuk": "Laporan bug masuk",
+    "laporan.bug": "Mengonfirmasi bug", "laporan.fixed": "Menandai bug Fixed", "laporan.hapus": "Menghapus laporan bug", "laporan.pulihkan": "Memulihkan laporan bug",
+    "laporan.baru": "Mengembalikan laporan ke Baru", "laporan.kabari": "Mengabari pelapor bug",
   };
   // Aktivitas: satu kegiatan dua baris ("Rina menyetujui order …" + jam · rincian), dikelompokkan per hari,
   // dengan filter admin, jenis, dan pencarian. Dimuat 300 per halaman; filter berlaku pada yang sudah dimuat.
   const ACTION_VERB = {
-    "order.masuk": "order baru masuk", "keuangan.tutup-bulan": "menutup bulan", "keuangan.buka-bulan": "membuka kembali bulan",
+    "order.masuk": "order baru masuk", "laporan.masuk": "laporan bug baru masuk", "keuangan.tutup-bulan": "menutup bulan", "keuangan.buka-bulan": "membuka kembali bulan",
     "keuangan.tutup-buku": "menutup buku tahun", "keuangan.buka-buku": "membuka kembali tahun", "keuangan.rekonsiliasi": "menyimpan rekonsiliasi",
     "keuangan.pindah": "mencatat pindah dana", "keuangan.rutin": "mengubah pengeluaran rutin", "keuangan.rutin-lewati": "melewati pengeluaran rutin",
     "keuangan.impor": "mengimpor transaksi", "keuangan.akun": "mengubah akun kas", "keuangan.kategori": "mengubah kategori",
@@ -1816,8 +2375,13 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items:start">
         <div class="card pad"><h2>Link &amp; kontak</h2>
           <form id="links">
-            <label class="field"><span>Link form order</span><div class="flex"><input type="text" readonly value="${esc(setting("form_url") || "")}" style="flex:1" placeholder="Diisi otomatis oleh Apps Script">
-              ${setting("form_url") ? `<button class="btn" type="button" data-copy="${esc(setting("form_url"))}">Salin</button>` : ""}</div></label>
+            <label class="field"><span>Form order Membership</span><div class="flex"><input type="text" readonly value="${esc(setting("form_url") || "")}" style="flex:1" placeholder="Diisi otomatis oleh Apps Script">
+              ${setting("form_url") ? `<button class="btn" type="button" data-copy="${esc(setting("form_url"))}">Salin</button>` : ""}</div>
+              <div class="help">Form order toolkit ada di <b>Produk &amp; Harga</b>.</div></label>
+            <label class="field"><span>Form Lapor Bug</span><div class="flex"><input type="text" readonly value="${esc(setting("report_form_url") || "")}" style="flex:1" placeholder="Dibuat otomatis">
+              ${setting("report_form_url") ? `<button class="btn" type="button" data-copy="${esc(setting("report_form_url"))}">Salin</button>` : ""}</div></label>
+            <label class="field"><span>Paket ZIP laporan bug</span><div class="flex"><input type="text" readonly value="${esc(setting("report_kit_url") || "")}" style="flex:1" placeholder="Dibuat otomatis">
+              ${setting("report_kit_url") ? `<button class="btn" type="button" data-copy="${esc(setting("report_kit_url"))}">Salin</button>` : ""}</div></label>
             <label class="field"><span>Link unduh</span><div class="flex"><input type="text" readonly value="${esc(downloadUrl(S.products.find((p) => p.code === MEMBER_PRODUCT)))}" style="flex:1" placeholder="Belum diisi">
               <button class="btn" type="button" data-go="produk">Ubah</button></div>
               <div class="help">Link unduh setiap produk (Dzerofour Patch dan toolkit) sekarang diatur di <b>Produk &amp; Harga</b>.</div></label>
@@ -1850,6 +2414,12 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
             <dt>Satu akun</dt><dd>Hanya aktif di satu PC pada satu waktu.</dd>
           </dl>
           <p class="faint" style="margin-bottom:0">Aturan ini diubah oleh pemilik.</p>
+        </div>
+
+        <div class="card pad"><h2>Template WhatsApp</h2>
+          <p class="muted" style="margin-top:0">Isi pesan WhatsApp yang terisi otomatis: link order, data login, tagih bukti bayar, pengingat, ucapan juara, laporan bug.
+            Versi Indonesia dan English. ${S.me?.role === "owner" ? "Kamu bisa mengubahnya." : "Hanya pemilik yang bisa mengubah."}</p>
+          <button class="btn" data-go="template">Buka Template WhatsApp</button>
         </div>
 
         <div class="card pad"><h2>Tampilan</h2>
@@ -1894,7 +2464,7 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
     const q = (t, a) => `<details><summary>${t}</summary>${a}</details>`;
     page().innerHTML = head("Bantuan", "Panduan singkat pekerjaan sehari-hari.") + `<div class="card pad faq">
       ${q("Alur pembeli baru dari awal sampai selesai", `<ol>
-        <li>Pembeli chat WhatsApp. Kirim <b>link form order</b> (tombol <b>Salin</b> ada di Beranda, bagian <b>Link order</b>).</li>
+        <li>Pembeli chat WhatsApp. Klik <b>Kirim link order</b> (di Beranda atau Order), pilih produk dan bahasa, ketik nomornya, lalu <b>Buka WhatsApp</b>. Pesannya sudah berisi info produk, harga, dan link form.</li>
         <li>Pembeli mengisi form dan wajib melampirkan bukti bayar berupa gambar (foto atau screenshot). Order muncul di menu <b>Order</b>.</li>
         <li>Periksa bukti bayar (klik gambarnya untuk memperbesar). Cocokkan dengan mutasi rekening.</li>
         <li>Isi <b>Harga yang dibayar</b> bila berbeda dari harga daftar, lalu klik <b>Setujui</b>.</li>
@@ -1905,8 +2475,20 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
         <li>Satu orang bisa keduanya. Tandanya <b>Juga klien</b> di Membership dan <b>Juga member</b> di Toolkit. Detail orangnya tetap satu, dengan bagian Membership dan Toolkit.</li>
         <li>Di menu <b>Order</b>, pilih <b>Semua</b>, <b>Membership</b>, atau <b>Toolkit</b> di atas tab.</li>
         <li>Setiap produk punya kode order sendiri: <span class="mono">D04-…</span> untuk Membership, <span class="mono">FACE-…</span>, <span class="mono">DB-…</span>, <span class="mono">UNI-…</span>, <span class="mono">HEX-…</span> untuk toolkit.</li></ul>`)}
-      ${q("Mengirim data login ke klien toolkit", `<p>Sama seperti member: setelah order disetujui, pilih <b>Kirim lewat WhatsApp</b>. Pesannya berisi link unduh toolkit yang dibeli. Untuk sekarang klien toolkit dikirimi lewat WhatsApp saja. Bila muncul peringatan <b>link unduh belum diisi</b>, minta pemilik mengisinya di <b>Produk &amp; Harga</b>.</p>
+      ${q("Mengirim data login ke klien toolkit", `<p>Sama seperti member: setelah order disetujui, pilih <b>Kirim lewat WhatsApp</b> atau <b>Kirim lewat Email</b>. Pesan dan emailnya berisi link unduh toolkit yang dibeli. Bila muncul peringatan <b>link unduh belum diisi</b>, minta pemilik mengisinya di <b>Produk &amp; Harga</b>.</p>
         <p>Klien yang sudah punya akun (misalnya member yang membeli toolkit) tidak perlu dikirimi lagi; cukup klik <b>Kabari lewat WhatsApp</b>.</p>`)}
+      ${q("Menambah toolkit baru", `<ol>
+        <li>Buka <b>Produk &amp; Harga</b> → <b>Tambah toolkit</b>.</li>
+        <li>Isi nama, harga Rupiah dan Dolar, deskripsi singkat, awalan kode order, dan link unduh. Centang <b>Dijual</b>.</li>
+        <li>Klik <b>Simpan</b>. Sistem membuat Google Form order toolkit itu sendiri (10–60 detik). Linknya muncul di kolom <b>Form order</b>, di Beranda, dan di <b>Kirim link order</b>.</li>
+        <li>Sekali saja untuk form baru (dengan akun Google pemilik): buka link edit yang muncul, klik <b>Dipublikasikan</b>, lalu <b>Pulihkan</b> pada kotak <b>Folder Upload File tidak ada</b>. Tanpa ini pembeli belum bisa mengunggah bukti bayar.</li></ol>
+        <p>Tidak perlu membuat form atau template pesan baru. Mengubah harga atau nama juga langsung memperbarui form-nya. Bila tidak dijual lagi, form ditutup otomatis.</p>`)}
+      ${q("Laporan bug", `<ol>
+        <li>Pelapor mengunduh <b>paket laporan</b> (ZIP berisi INFO BUG.txt, folder Screenshot, dan folder Lampiran), mengisinya, lalu mengunggah ZIP-nya di <b>Form Lapor Bug</b>. Tombol <b>Kirim cara lapor</b> di menu Laporan Bug menyiapkan pesan WhatsApp-nya.</li>
+        <li>Laporan muncul di <b>Laporan Bug → Baru</b>: isi INFO BUG.txt, screenshot, daftar lampiran, dan tombol untuk membuka ZIP-nya di Google Drive.</li>
+        <li>Bila memang bug, klik <b>Ini bug</b>. Setelah diperbaiki, klik <b>Fixed</b> dan tulis catatannya (misalnya versi perbaikan). Keduanya bisa langsung dikabarkan ke pelapor lewat WhatsApp.</li>
+        <li>Laporan yang bukan bug atau iseng: klik <b>Remove</b>. Laporan bisa dipulihkan selama 30 hari dari tab <b>Dihapus</b>.</li></ol>`)}
+      ${q("Template WhatsApp", `<p>Semua pesan WhatsApp yang terisi otomatis diatur di <b>Pengaturan → Template WhatsApp</b>. Pemilik bisa mengubah isinya; admin tinggal memakai. Pesan untuk member Internasional otomatis memakai versi English.</p>`)}
       ${q("Bukti bayar tidak jelas atau palsu", `<p>Klik <b>Tolak</b>, pilih alasannya. Pembeli tidak menerima pemberitahuan otomatis, jadi kabari lewat WhatsApp (tombol <b>Chat</b> di kartu order).</p>`)}
       ${q("Order tanpa bukti bayar (tagih bukti bayar)", `<ol>
         <li>Buka <b>Order → Tanpa bukti</b>. Di sini ada semua order berbayar yang belum ada bukti bayarnya, termasuk yang sudah disetujui.</li>
@@ -1983,12 +2565,17 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
       go(n, a);
       return;
     }
+    if (t.closest("[data-send-order-link]")) { sendOrderLink(t.closest("[data-send-order-link]").dataset.sendOrderLink); return; }
     const copyEl = t.closest("[data-copy]");
     if (copyEl) { copy(copyEl.dataset.copy); return; }
     const waEl = t.closest("[data-wa]");
     if (waEl) { e.stopPropagation(); openWa(waEl.dataset.wa, ""); return; }
     const pr = t.closest("[data-proof-path]");
     if (pr) { viewProof(pr.dataset.proofPath); return; }
+    const ri = t.closest("[data-report-image]");
+    if (ri) { viewProof(ri.dataset.reportImage, "Screenshot laporan"); return; }
+    const ra = t.closest("[data-report-act]");
+    if (ra) { e.preventDefault(); reportAct(Number(ra.dataset.id), ra.dataset.reportAct, ra); return; }
     const ask = t.closest("[data-ask-proof]");
     if (ask) { askProof(Number(ask.dataset.askProof), ask); return; }
     const att = t.closest("[data-attach-proof]");
@@ -2004,6 +2591,7 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
     const ro = t.closest("[data-reopen]");
     if (ro) { e.stopPropagation(); busy(ro, () => db.rpc("reopen_order", { p_order: Number(ro.dataset.reopen) })).then(() => { toast("Order dikembalikan ke Menunggu."); changed(); rerender(); }); return; }
     const mem = t.closest("[data-member]");
+    if (mem && mem.tagName === "A" && mem.closest(".report")) { e.preventDefault(); openMember(mem.dataset.member); return; }
     if (mem && mem.dataset.member && mem.dataset.member !== "null" && !t.closest("button, a, input")) { openMember(mem.dataset.member); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$(".modal-back")) closeDrawer(); else if (e.key === "Escape") closeSheet(); });
@@ -2028,7 +2616,7 @@ Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumny
   // ════════════════════════════════════════════════════════ versi baru
   // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
   // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
-  const BUILD = "2026-12-09a";
+  const BUILD = "2026-12-09b";
   let updateShown = false;
   async function checkVersion() {
     if (updateShown || document.hidden) return;

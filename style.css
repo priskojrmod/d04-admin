@@ -234,7 +234,7 @@ a { color: var(--info); }
 
 label.field { display: block; margin-bottom: 12px; }
 label.field > span { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
-input[type=text], input[type=email], input[type=password], input[type=number], input[type=url], select, textarea {
+input[type=text], input[type=email], input[type=password], input[type=number], input[type=url], input[type=tel], select, textarea {
   width: 100%; border: 1px solid var(--line-strong); border-radius: 9px; padding: 9px 11px; background: var(--input); color: var(--text); outline: none;
 }
 input::placeholder, textarea::placeholder { color: var(--faint); }
@@ -501,7 +501,7 @@ table.list td.rank-no { font-weight: 700; color: var(--muted); width: 1%; }
   .grid.stats { grid-template-columns: 1fr 1fr !important; }
 
   /* Kontrol lebih besar untuk jari; huruf 16px supaya HP tidak memperbesar halaman saat mengetik. */
-  input[type=text], input[type=email], input[type=password], input[type=number], input[type=url], select, textarea { font-size: 16px; padding: 11px 12px; }
+  input[type=text], input[type=email], input[type=password], input[type=number], input[type=url], input[type=tel], select, textarea { font-size: 16px; padding: 11px 12px; }
   .btn { min-height: 42px; padding: 9px 15px; }
   .btn.sm { min-height: 36px; padding: 6px 12px; }
   .btn.ghost.sm { min-height: 30px; }
@@ -627,3 +627,18 @@ h2.line-head { font-size: 15px; margin: 4px 0 10px; color: var(--text-2); }
   .seg.line-pick button { flex: 1; justify-content: center; }
   .grid.stats.tk-sum { grid-template-columns: 1fr 1fr !important; }
 }
+
+/* ── Laporan bug & template WhatsApp ────────────────────── */
+.report .decide { display: flex; flex-direction: column; gap: 8px; }
+.report .decide .btn { width: 100%; justify-content: center; margin-top: 0; }
+.report .decide .help { margin: 0; }
+.order dd.pre { white-space: pre-wrap; }
+.report-files { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.report-files .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+pre.info-text, pre.tpl-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Consolas, monospace; background: var(--subtle);
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0 0; max-height: 360px; overflow: auto; }
+pre.tpl-preview { font-family: inherit; font-size: 14px; }
+.tpl-vars { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.chip { border: 1px solid var(--line-strong); background: var(--card); color: var(--text-2); border-radius: 999px; padding: 3px 10px; font: 12.5px ui-monospace, Consolas, monospace; cursor: pointer; }
+.chip:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+.chip:disabled { cursor: default; opacity: .7; }
