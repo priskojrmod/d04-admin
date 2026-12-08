@@ -290,13 +290,14 @@
   }
 
   const ORDER_TYPE = { new: ["Langganan baru", "info"], renewal: ["Perpanjangan", "ok"], reregister: ["Daftar ulang", "warn"] };
-  const typeBadge = (t) => { const [l, c] = ORDER_TYPE[t] || [t, ""]; return `<span class="badge ${c}">${esc(l)}</span>`; };
+  // Toolkit dibeli sekali (tanpa langganan), jadi order barunya disebut Pembelian.
+  const typeBadge = (t, kind) => { const [l, c] = kind === "toolkit" && t === "new" ? ["Pembelian", "info"] : ORDER_TYPE[t] || [t, ""]; return `<span class="badge ${c}">${esc(l)}</span>`; };
   const MEMBER_STATUS = {
     aktif: ["Aktif", "ok"], segera: ["Segera habis", "warn"], habis: ["Habis", "danger"], "tanpa-batas": ["Tanpa batas", "info"],
     "belum-mulai": ["Belum mulai", ""], "tanpa-member": ["Tanpa langganan", ""], blokir: ["Diblokir", "danger"],
   };
   const statusBadge = (m) => {
-    if (m.status === "tanpa-member" && m.toolkits?.length) return `<span class="badge info">Toolkit saja</span>`;
+    if (m.status === "tanpa-member" && clientOnly(m)) return `<span class="badge line-t">Klien toolkit</span>`;
     const [l, c] = MEMBER_STATUS[m.status] || [m.status, ""];
     return `<span class="badge ${c}">${esc(l)}</span>`;
   };
@@ -317,6 +318,17 @@
   // ════════════════════════════════════════════════════════ data bersama
   const S = { me: null, admins: {}, products: [], settings: {}, dash: null, members: null, membersAt: 0 };
   const productName = (code) => S.products.find((p) => p.code === code)?.name || code;
+  const productKind = (code) => S.products.find((p) => p.code === code)?.kind || "member";
+  const productByName = (name) => S.products.find((p) => p.name === name);
+  const toolkitProducts = () => S.products.filter((p) => p.kind === "toolkit");
+  // Link unduh Exclusive Member ada di produknya; setelan lama download_url dipakai bila produk belum punya.
+  const downloadUrl = (p) => (p ? p.download_url || (p.kind === "member" ? setting("download_url") : "") || "" : "");
+  // Link form per produk (tahap 2); sebelum itu semua produk memakai form yang sama.
+  const formUrl = (p) => (p && p.form_url) || setting("form_url") || "";
+  const LINE = { member: ["Membership", "line-m"], toolkit: ["Toolkit", "line-t"] };
+  const lineBadge = (kind) => { const [l, c] = LINE[kind] || LINE.member; return `<span class="badge ${c}">${l}</span>`; };
+  // Orang yang hanya membeli toolkit (bukan member, bukan tim).
+  const clientOnly = (m) => !!m && m.is_member === false;
   const setting = (k) => S.settings[k];
 
   async function loadBase() {
@@ -334,6 +346,9 @@
   async function loadDash() {
     S.dash = await db.rpc("dashboard");
     S.dash.fin_todo = (S.dash.fin_unclosed ? 1 : 0) + Number(S.dash.fin_recurring_due || 0);
+    // Akun belum dikirim dipisah per lini: klien yang hanya punya toolkit ada di menu Toolkit.
+    S.dash.accounts_unsent_member = Number(S.dash.accounts_unsent || 0) - Number(S.dash.accounts_unsent_client || 0);
+    S.dash.toolkit_todo = Number(S.dash.accounts_unsent_client || 0);
     $$("[data-count]").forEach((el) => {
       const n = Number(S.dash[el.dataset.count] || 0);
       el.textContent = n; el.classList.toggle("zero", n === 0);
@@ -350,17 +365,25 @@
   const changed = () => { S.membersAt = 0; loadDash().catch(() => {}); };
 
   // ════════════════════════════════════════════════════════ pesan WhatsApp
+  // Pesan data login. Member: link unduh Patch. Klien toolkit: link unduh setiap toolkit yang dimiliki.
   function waAccountText(a) {
-    const lines = [`Halo ${a.name || ""}, akun Dzerofour Patch kamu sudah aktif.`, "", `Email: ${a.email}`, `Password: ${a.password}`];
+    const member = !!(a.lastDay || a.team);
+    const kits = (a.toolkits || []).map((n) => [n, downloadUrl(productByName(n))]);
+    const lines = [`Halo ${a.name || ""}, akun ${member ? "Dzerofour Patch" : "Dzerofour"} kamu sudah aktif.`, "", `Email: ${a.email}`, `Password: ${a.password}`];
     if (a.lastDay) lines.push(`Berlaku sampai: ${fmtDay(a.lastDay, true)}`);
     else if (a.team) lines.push("Berlaku: tanpa batas");
-    if (a.toolkits?.length) lines.push(`Toolkit: ${a.toolkits.join(", ")}`);
+    if (kits.length) lines.push(`Toolkit: ${kits.map(([n]) => n).join(", ")}${member ? "" : " (berlaku selamanya)"}`);
     lines.push("");
-    if (a.downloadUrl) lines.push(`Unduh: ${a.downloadUrl}`);
-    lines.push("Login di Dzerofour Launcher dengan email dan password di atas. Satu akun hanya bisa aktif di satu PC pada satu waktu. Jangan bagikan password ini ke siapa pun.");
+    if (member && a.downloadUrl) lines.push(`Unduh Dzerofour Patch: ${a.downloadUrl}`);
+    kits.forEach(([n, url]) => { if (url) lines.push(`Unduh ${n}: ${url}`); });
+    lines.push(member
+      ? "Login di Dzerofour Launcher dengan email dan password di atas. Satu akun hanya bisa aktif di satu PC pada satu waktu. Jangan bagikan password ini ke siapa pun."
+      : "Simpan email dan password di atas untuk login. Satu akun hanya untuk satu orang. Jangan bagikan password ini ke siapa pun.");
     lines.push("", "Terima kasih sudah bergabung!");
     return lines.join("\n");
   }
+  // Toolkit milik orang ini yang link unduhnya belum diisi di Produk & Harga.
+  const missingLinks = (m) => (m?.toolkits || []).filter((n) => !downloadUrl(productByName(n)));
   function waReminderText(r) {
     const nama = r.name || "", produk = r.product_name || "Dzerofour Patch", tgl = fmtDay(r.last_day, true);
     const member = r.product_code === MEMBER_PRODUCT, form = setting("form_url") || "";
@@ -396,18 +419,27 @@
   async function askSendAccount(customerId, intro) {
     const m = (await loadMembers(true)).find((x) => x.id === customerId);
     if (!m) return;
+    const client = clientOnly(m);
     const r = await modal({
-      title: "Kirim data login ke member?",
+      title: client ? "Kirim data login ke klien?" : "Kirim data login ke member?",
       body: `${intro ? `<div class="note ok mb">${intro}</div>` : ""}
         <p><b>${esc(m.name || m.email)}</b><br><span class="muted">${esc(m.email)}${m.whatsapp ? " · " + esc(m.whatsapp) : ""}</span></p>
-        <p class="muted">Sistem membuat password baru lalu mengirimkannya. Lewat WhatsApp, pesan sudah terisi otomatis, kamu tinggal menekan kirim di WhatsApp.</p>`,
+        ${linkNote(m)}
+        <p class="muted">Sistem membuat password baru lalu mengirimkannya. Lewat WhatsApp, pesan sudah terisi otomatis, kamu tinggal menekan kirim di WhatsApp.</p>
+        ${client ? `<p class="help">Klien toolkit dikirimi lewat WhatsApp dulu. Email data login untuk klien toolkit menyusul.</p>` : ""}`,
       buttons: [
         { label: "Nanti saja", value: null },
         ...(m.whatsapp ? [{ label: "Kirim lewat WhatsApp", value: "whatsapp", cls: "wa" }] : []),
-        { label: "Kirim lewat Email", value: "email", cls: "primary" },
+        ...(client ? [] : [{ label: "Kirim lewat Email", value: "email", cls: "primary" }]),
       ],
     });
     if (r) await sendAccount(customerId, r.value);
+  }
+  // Peringatan bila link unduh toolkit belum diisi: pesan tetap bisa dikirim, tapi tanpa link itu.
+  function linkNote(m) {
+    const miss = missingLinks(m);
+    return miss.length ? `<div class="note warn mb">Link unduh <b>${esc(miss.join(", "))}</b> belum diisi di <b>Produk &amp; Harga</b>,
+      jadi pesannya tidak berisi link unduh toolkit itu. Isi dulu bila klien perlu linknya.</div>` : "";
   }
 
   // ════════════════════════════════════════════════════════ halaman
@@ -441,7 +473,7 @@
 
   // ── Menu bawah (HP) & tema ──────────────────────────────
   const TABBAR = ["beranda", "order", "member", "pengingat"];
-  const MORE = [["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tim", "star"],
+  const MORE = [["toolkit", "Toolkit", "tool"], ["keuangan", "Keuangan", "wallet"], ["produk", "Produk & Harga", "box"], ["tim", "Tester Team", "star"],
     ["aktivitas", "Aktivitas", "list"], ["pengaturan", "Pengaturan", "sliders"], ["bantuan", "Bantuan", "help"]];
 
   const THEME_KEY = "d04admin.theme";
@@ -633,22 +665,40 @@
     const todo = [];
     if (d.orders_pending) todo.push([`Periksa <b>${d.orders_pending}</b> order baru`, "order", "Buka Order"]);
     if (d.orders_no_proof) todo.push([`Tagih bukti bayar dari <b>${d.orders_no_proof}</b> order`, "order/tanpa-bukti", "Tagih"]);
-    if (d.accounts_unsent) todo.push([`Kirim data login ke <b>${d.accounts_unsent}</b> member`, "member/belum-kirim", "Buka Member"]);
+    if (d.accounts_unsent_member) todo.push([`Kirim data login ke <b>${d.accounts_unsent_member}</b> member`, "member/belum-kirim", "Buka Membership"]);
+    if (d.accounts_unsent_client) todo.push([`Kirim data login ke <b>${d.accounts_unsent_client}</b> klien toolkit`, "toolkit/semua/belum-kirim", "Buka Toolkit"]);
     if (d.reminders_wa) todo.push([`Kirim <b>${d.reminders_wa}</b> pengingat lewat WhatsApp`, "pengingat", "Buka Pengingat"]);
     if (d.fin_unclosed) todo.push([`Tutup bulan <b>${BULAN_PANJANG[Number(d.fin_unclosed.slice(5)) - 1]} ${d.fin_unclosed.slice(0, 4)}</b> di Keuangan`, `keuangan/rekap/${d.fin_unclosed}`, "Buka Rekap"]);
     if (d.fin_recurring_due) todo.push([`Catat <b>${d.fin_recurring_due}</b> pengeluaran rutin yang jatuh tempo`, "keuangan", "Buka Keuangan"]);
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric" }).format(new Date()));
     const greet = hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam";
-    const form = setting("form_url");
+    const stat = (go, label, value, hint, alert, small) => `<div class="card stat link${alert ? " alert" : ""}" data-go="${go}"><div class="label">${label}</div>
+      <div class="value${small ? " small" : ""}">${value}</div><div class="hint">${hint}</div></div>`;
+    const pendTk = Number(d.orders_pending_toolkit || 0), pendM = Number(d.orders_pending || 0) - pendTk;
+    const sales = d.toolkit_sales_30d || {};
+    const salesText = Number(sales.USD) ? `${money("IDR", sales.IDR || 0)}<br>${money("USD", sales.USD)}` : money("IDR", sales.IDR || 0);
+    // Link order: Membership dulu, lalu toolkit yang dijual. Sebelum form per toolkit ada, semuanya memakai form yang sama.
+    const linkRows = S.products.filter((p) => p.kind === "member" || p.on_sale).map((p) => [p, formUrl(p)]);
+    const shared = linkRows.filter(([p, u]) => u && !p.form_url).length > 1;
     page().innerHTML = head(`${greet}, ${S.me.name}`, fmtDay(todayWib(), true)) + `
-      <div class="grid stats home">
-        <div class="card stat link${d.orders_pending ? " alert" : ""}" data-go="order"><div class="label">Order menunggu</div><div class="value">${d.orders_pending}</div><div class="hint">perlu diperiksa</div></div>
-        <div class="card stat link${d.accounts_unsent ? " alert" : ""}" data-go="member/belum-kirim"><div class="label">Akun belum dikirim</div><div class="value">${d.accounts_unsent}</div><div class="hint">data login belum dikirim</div></div>
-        <div class="card stat link" data-go="member/aktif"><div class="label">Member aktif</div><div class="value">${d.members_active}</div><div class="hint">tidak termasuk tim (${d.team})</div></div>
-        <div class="card stat link" data-go="member/segera"><div class="label">Segera habis</div><div class="value">${d.members_expiring}</div><div class="hint">dalam 30 hari</div></div>
-        <div class="card stat link" data-go="member/habis"><div class="label">Baru habis</div><div class="value">${d.members_expired}</div><div class="hint">30 hari terakhir</div></div>
-        <div class="card stat link" data-go="keuangan"><div class="label">Omset bersih 30 hari</div><div class="value small">${omsetMain}</div>
-          <div class="hint">${trend === null ? "Nasional + Internasional" : `<span class="${trend >= 0 ? "up" : "down"}">${trend >= 0 ? "▲" : "▼"} ${Math.abs(trend)}%</span> dari 30 hari sebelumnya`}</div></div>
+      <div class="grid stats">
+        ${stat("order", "Order menunggu", d.orders_pending, d.orders_pending ? `Membership ${pendM} · Toolkit ${pendTk}` : "perlu diperiksa", d.orders_pending)}
+        ${stat("keuangan", "Omset bersih 30 hari", omsetMain, trend === null ? "Membership + Toolkit, Nasional + Internasional"
+          : `<span class="${trend >= 0 ? "up" : "down"}">${trend >= 0 ? "▲" : "▼"} ${Math.abs(trend)}%</span> dari 30 hari sebelumnya`, false, true)}
+      </div>
+      <h2 class="line-head lm">Membership</h2>
+      <div class="grid stats">
+        ${stat("member/belum-kirim", "Akun belum dikirim", d.accounts_unsent_member, "data login member", d.accounts_unsent_member)}
+        ${stat("member/aktif", "Member aktif", d.members_active, `tidak termasuk Tester Team (${d.team})`)}
+        ${stat("member/segera", "Segera habis", d.members_expiring, "dalam 30 hari")}
+        ${stat("member/habis", "Baru habis", d.members_expired, "30 hari terakhir")}
+      </div>
+      <h2 class="line-head lt">Toolkit</h2>
+      <div class="grid stats">
+        ${stat("toolkit", "Klien aktif", d.clients_total || 0, "punya minimal satu toolkit")}
+        ${stat("toolkit", "Klien baru 30 hari", d.clients_new_30d || 0, "mendapat toolkit dalam 30 hari")}
+        ${stat("toolkit", "Penjualan toolkit 30 hari", salesText, `${sales.count || 0} order disetujui, sebelum potongan`, false, true)}
+        ${d.accounts_unsent_client ? stat("toolkit/semua/belum-kirim", "Akun klien belum dikirim", d.accounts_unsent_client, "data login klien toolkit", true) : ""}
       </div>
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))">
         <div class="card pad"><h2>Yang perlu dikerjakan</h2>
@@ -656,8 +706,11 @@
             : `<p class="muted" style="margin:0">Semua pekerjaan sudah beres. Tidak ada yang menunggu.</p>`}
         </div>
         <div class="card pad"><h2>Link order untuk pembeli</h2>
-          ${form ? `<p class="muted" style="margin:0 0 10px">Kirim link ini ke pembeli lewat WhatsApp.</p>
-            <div class="flex"><input type="text" readonly value="${esc(form)}" style="flex:1"><button class="btn" data-copy="${esc(form)}">Salin</button></div>`
+          ${linkRows.some(([, u]) => u) ? `<p class="muted" style="margin:0 0 10px">Kirim link ini ke pembeli lewat WhatsApp.${shared ? " Untuk sementara semua produk memakai form yang sama; pembeli memilih produknya di form." : ""}</p>
+            <div class="order-links">${linkRows.map(([p, u]) => `<div class="order-link"><div class="ol-name">${lineBadge(p.kind)} ${esc(p.name)}</div>
+              ${u ? `<div class="flex"><input type="text" readonly value="${esc(u)}" style="flex:1"><button class="btn" data-copy="${esc(u)}">Salin</button></div>`
+                : `<span class="faint">Link form belum ada</span>`}</div>`).join("")}</div>
+            ${toolkitProducts().some((p) => p.on_sale) ? "" : `<p class="help">Belum ada toolkit yang dijual. Toolkit tampil di sini setelah diberi status <b>Dijual</b> di Produk &amp; Harga.</p>`}`
             : `<p class="muted" style="margin:0">Link Form belum tersedia. Pemilik perlu menjalankan setup Apps Script.</p>`}
           ${d.legacy_total ? `<h2 class="mt">Daftar ulang member lama</h2>
             <div class="flex"><b>${d.legacy_done}</b><span class="muted">dari ${d.legacy_total} orang sudah daftar ulang</span></div>
@@ -766,20 +819,32 @@
     if (current.name === "order") rerender(true);
   }
 
+  // Pilihan lini di atas tab Order: semua, membership, toolkit.
+  let orderLine = "semua";
+  const ORDER_LINES = [["semua", "Semua"], ["member", "Membership"], ["toolkit", "Toolkit"]];
+  const inOrderLine = (o) => orderLine === "semua" || (o.product_kind || productKind(o.product_code)) === orderLine;
+
   pages.order = async (tab = "menunggu") => {
     const form = setting("form_url");
-    // Jumlah per tab: status semua order (ringan, satu kolom) + angka Tanpa bukti dari Beranda.
-    const [dash, statuses] = await Promise.all([S.dash ? S.dash : loadDash().catch(() => null), db.get("orders", "select=status").catch(() => [])]);
-    const nStatus = (s) => statuses.filter((x) => x.status === s).length;
-    const tabs = [["menunggu", "Menunggu", nStatus("pending")], ["tanpa-bukti", "Tanpa bukti", dash?.orders_no_proof],
+    // Jumlah per tab dan per lini dari ringkasan semua order (beberapa kolom kecil).
+    const statuses = await db.get("orders", "select=status,product_code,proof_paths,list_price,agreed_price").catch(() => []);
+    const lineAll = (k) => statuses.filter((x) => k === "semua" || productKind(x.product_code) === k);
+    const mine = lineAll(orderLine);
+    const nStatus = (s) => mine.filter((x) => x.status === s).length;
+    const tabs = [["menunggu", "Menunggu", nStatus("pending")], ["tanpa-bukti", "Tanpa bukti", mine.filter(needsProof).length],
       ["disetujui", "Disetujui", nStatus("approved")], ["ditolak", "Ditolak", nStatus("rejected")]];
     const top = head("Order", "Order dari Google Form. Periksa bukti bayar, lalu setujui atau tolak.",
       form ? `<button class="btn" data-copy="${esc(form)}">Salin link form order</button>` : "") +
+      `<div class="seg line-pick" role="group" aria-label="Lini">${ORDER_LINES.map(([k, l]) => { const n = lineAll(k).filter((x) => x.status === "pending").length;
+        return `<button type="button" class="${k === orderLine ? "on" : ""}" data-order-line="${k}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`; }).join("")}</div>` +
       `<div class="tabs">${tabs.map(([k, l, n]) => `<button class="tab${k === tab ? " active" : ""}" data-go="order/${k}">${l}<span class="n">${Number(n) || 0}</span></button>`).join("")}</div>`;
+    const bindLine = () => $$("[data-order-line]").forEach((b) => b.onclick = () => { orderLine = b.dataset.orderLine; rerender(true); });
+    const lineName = orderLine === "member" ? " Membership" : orderLine === "toolkit" ? " toolkit" : "";
 
     if (tab === "menunggu") {
-      const [orders, accounts] = await Promise.all([db.get("order_list", "status=eq.pending&order=submitted_at.asc"),
+      const [allOrders, accounts] = await Promise.all([db.get("order_list", "status=eq.pending&order=submitted_at.asc"),
         db.get("fin_accounts", "select=id,name,currency,is_default&active=is.true&order=sort,id").catch(() => [])]);
+      const orders = allOrders.filter(inOrderLine);
       S.finAccounts = accounts;
       const dupes = S.orderDupes = await loadDupes(orders.map((o) => o.id));
       const urls = await db.sign([...orders.flatMap((o) => o.proof_paths || []),
@@ -787,12 +852,13 @@
       const nDupe = orders.filter((o) => dupes[o.id]).length;
       page().innerHTML = top + (nDupe ? `<div class="note danger mb flex">${ic("alert")}<span><b>${nDupe} order</b> mirip order lain dari orang yang sama. Cek bukti bayarnya sebelum menyetujui.</span></div>` : "")
         + (orders.length ? `<div class="orders">${orders.map((o) => orderCard(o, urls, dupes[o.id])).join("")}</div>`
-        : `<div class="card">${empty("Tidak ada order yang menunggu", "Order baru dari Google Form akan muncul di sini.")}</div>`);
+        : `<div class="card">${empty(`Tidak ada order${lineName} yang menunggu`, "Order baru dari Google Form akan muncul di sini.")}</div>`);
+      bindLine();
       return;
     }
 
     if (tab === "tanpa-bukti") {
-      const rows = (await db.get("order_list", "status=in.(pending,approved)&proof_paths=eq.{}&list_price=gt.0&order=submitted_at.asc")).filter(needsProof);
+      const rows = (await db.get("order_list", "status=in.(pending,approved)&proof_paths=eq.{}&list_price=gt.0&order=submitted_at.asc")).filter(needsProof).filter(inOrderLine);
       page().innerHTML = top + `<div class="note mb">Order berbayar yang belum ada bukti bayarnya. Klik <b>Tagih bukti bayar</b> untuk membuka WhatsApp dengan pesan yang sudah terisi.
           Setelah member membalas dengan foto atau screenshot, simpan gambarnya lalu klik <b>Lampirkan bukti</b>.</div>
         <div class="card table-wrap">${rows.length ? `<table class="list"><thead><tr>
@@ -800,15 +866,16 @@
           ${rows.map((o) => `<tr class="${o.customer_id ? "click" : ""}" ${o.customer_id ? `data-member="${o.customer_id}"` : ""}>
             <td class="nowrap">${fmtDate(o.submitted_at)}<div class="cell-sub mono">${esc(o.code || "")}</div><div>${orderStatusBadge(o.status)}</div></td>
             <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div><div class="cell-sub">${esc(o.whatsapp || "Tanpa nomor WA")}</div></td>
-            <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+            <td>${esc(o.product_name)}<div>${lineBadge(o.product_kind)} ${typeBadge(o.order_type, o.product_kind)}</div></td>
             <td class="num nowrap">${money(o.currency, orderPrice(o))}</td>
             <td>${o.proof_requested_at ? `<div class="cell-sub">Ditagih ${ago(o.proof_requested_at)}</div>` : `<div class="cell-sub">Belum ditagih</div>`}${proofAsk(o, true)}</td></tr>`).join("")}
           </tbody></table>` : empty("Semua order sudah ada bukti bayarnya", "Tidak ada yang perlu ditagih.")}</div>`;
+      bindLine();
       return;
     }
 
     const status = tab === "ditolak" ? "rejected" : "approved";
-    const orders = await db.get("order_list", `status=eq.${status}&order=decided_at.desc&limit=200`);
+    const orders = (await db.get("order_list", `status=eq.${status}&order=decided_at.desc&limit=200`)).filter(inOrderLine);
     const [urls, dupes] = await Promise.all([db.sign(orders.flatMap((o) => (o.proof_paths || []).filter((p) => !isPdf(p)))).catch(() => ({})),
       status === "approved" ? loadDupes(orders.map((o) => o.id)) : {}]);
     const twins = (o) => (dupes[o.id] || []).filter((x) => x.status === "approved");
@@ -822,15 +889,16 @@
             ${o.cancelled_at ? `<div>${orderStatusBadge(o.status, true)}</div>` : ""}
             ${twins(o).length ? `<div><span class="badge danger" title="Mirip ${esc(twins(o).map((x) => x.code).join(", "))}">Mirip ${esc(twins(o).map((x) => shortCode(x.code)).join(", "))}</span></div>` : ""}</td>
           <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div></td>
-          <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+          <td>${esc(o.product_name)}<div>${lineBadge(o.product_kind)} ${typeBadge(o.order_type, o.product_kind)}</div></td>
           <td class="num nowrap">${status === "approved" ? money(o.currency, o.agreed_price) : `<span class="faint">${money(o.currency, o.list_price)}</span>`}</td>
           <td>${(o.proof_paths || []).length ? `<div class="proofs inline">${proofTiles(o.proof_paths, urls, true)}</div>`
             : needsProof(o) ? `<span class="badge warn">Belum ada</span>${proofAsk(o, true)}` : `<span class="faint">—</span>`}</td>
           <td>${status === "rejected" ? esc(o.reject_reason || "") : esc(o.decided_by_name || "—")}</td>
           <td class="right">${status === "rejected" ? `<button class="btn sm" data-reopen="${o.id}">Buka lagi</button>`
             : `<button class="btn sm ghost" data-cancel-order="${o.id}">Batalkan</button>`}</td></tr>`).join("")}
-        </tbody></table>` : empty(status === "rejected" ? "Belum ada order yang ditolak" : "Belum ada order yang disetujui")}</div>
+        </tbody></table>` : empty(status === "rejected" ? `Belum ada order${lineName} yang ditolak` : `Belum ada order${lineName} yang disetujui`)}</div>
         <p class="faint">Menampilkan 200 order terakhir.</p>`;
+    bindLine();
   };
 
   // Jendela bukti bayar. Gambar ditampilkan langsung; PDF (order lama) ditampilkan di dalam panel bila browser
@@ -886,7 +954,7 @@
     const proofs = proofTiles(o.proof_paths, urls);
     return `<div class="card order${dupes ? " is-dupe" : ""}" data-order="${o.id}">
       <div class="body">
-        <div class="top"><span class="badge mono">${esc(o.code || "#" + o.id)}</span>${typeBadge(o.order_type)}${dupes ? `<span class="badge danger">Kemungkinan dobel</span>` : ""}<span class="faint">${ago(o.submitted_at)}</span></div>
+        <div class="top"><span class="badge mono">${esc(o.code || "#" + o.id)}</span>${lineBadge(o.product_kind)}${typeBadge(o.order_type, o.product_kind)}${dupes ? `<span class="badge danger">Kemungkinan dobel</span>` : ""}<span class="faint">${ago(o.submitted_at)}</span></div>
         <div class="who">${esc(o.name || o.email)}</div>
         <dl>
           <dt>Email</dt><dd>${esc(o.email)}</dd>
@@ -962,15 +1030,26 @@
     if (!res) return;
     changed();
     card.remove();
-    const until = res.ends_at ? `Berlaku sampai <b>${fmtDate(new Date(new Date(res.ends_at).getTime() - 1000).toISOString())}</b>.` : "Berlaku tanpa batas.";
+    const toolkit = o.product_kind === "toolkit";
+    const until = res.ends_at ? `Berlaku sampai <b>${fmtDate(new Date(new Date(res.ends_at).getTime() - 1000).toISOString())}</b>.` : toolkit ? "Berlaku selamanya." : "Berlaku tanpa batas.";
     const m = (await loadMembers(true)).find((x) => x.id === res.customer_id);
     if (m && !m.account_sent_at) await askSendAccount(res.customer_id, `Order disetujui. ${until}`);
     else {
+      const prod = S.products.find((p) => p.code === o.product_code);
+      const dl = toolkit ? downloadUrl(prod) : "";
+      const text = toolkit
+        ? `Halo ${m?.name || ""}, pembayaran kamu sudah kami terima. ${o.product_name} kamu sudah aktif dan berlaku selamanya.${dl ? `
+
+Unduh ${o.product_name}: ${dl}` : ""}
+
+Login memakai email dan password akun Dzerofour yang sudah kamu terima sebelumnya. Terima kasih!`
+        : `Halo ${m?.name || ""}, pembayaran kamu sudah kami terima. ${o.product_name} kamu berlaku sampai ${fmtDay(m?.last_day, true)}. Terima kasih!`;
       const r = await modal({
-        title: "Order disetujui", body: `<div class="note ok">${until}</div><p class="mt muted">Member ini sudah pernah menerima data login, jadi tidak perlu dikirim lagi.</p>`,
+        title: "Order disetujui", body: `<div class="note ok">${until}</div><p class="mt muted">${esc(m?.name || o.name || "Orang ini")} sudah pernah menerima data login, jadi tidak perlu dikirim lagi.</p>
+          ${toolkit && !dl ? `<div class="note warn">Link unduh ${esc(o.product_name)} belum diisi di Produk &amp; Harga, jadi pesannya tidak berisi link unduh.</div>` : ""}`,
         buttons: [{ label: "Tutup", value: null }, ...(m?.whatsapp ? [{ label: "Kabari lewat WhatsApp", value: "wa", cls: "wa" }] : [])],
       });
-      if (r?.value === "wa") openWa(m.whatsapp, `Halo ${m.name || ""}, pembayaran kamu sudah kami terima. ${o.product_name} kamu berlaku sampai ${fmtDay(m.last_day, true)}. Terima kasih!`);
+      if (r?.value === "wa") openWa(m.whatsapp, text);
     }
     if (current.name === "order") rerender();
   }
@@ -1010,8 +1089,8 @@
     ["belum-login", "Belum pernah login", (m) => m.has_access && !m.banned && !!m.account_sent_at && !lastSeen(m)],
     ["belum-kirim", "Belum kirim akun", (m) => m.has_access && !m.banned && !m.account_sent_at],
     ["banyak-pc", "Banyak PC", (m) => Number(m.devices_30d) > MANY_PC],
-    ["toolkit", "Toolkit", (m) => m.toolkits?.length > 0],
-    ["tim", "Tim", (m) => m.is_team],
+    ["juga-klien", "Juga klien toolkit", (m) => m.is_client],
+    ["tim", "Tester Team", (m) => m.is_team],
     ["blokir", "Diblokir", (m) => m.banned],
   ];
   const REGIONS = [
@@ -1040,7 +1119,8 @@
 
   pages.member = async (filter = "semua") => {
     if (filter === "juara") return memberChampions();
-    const list = await loadMembers(true);
+    // Menu Membership: member, Tester Team, dan yang pernah berlangganan. Klien yang hanya membeli toolkit ada di menu Toolkit.
+    const list = (await loadMembers(true)).filter((m) => !clientOnly(m));
     const f = MEMBER_FILTERS.find((x) => x[0] === filter) || MEMBER_FILTERS[0];
     const reg = REGIONS.find((x) => x[0] === memberRegion) || REGIONS[0];
     const inRegion = list.filter(reg[2]);
@@ -1051,7 +1131,7 @@
     const stat = (go, label, value, hint, alert) =>
       `<div class="card stat link${alert ? " alert" : ""}" data-go="member/${go}"><div class="label">${label}</div><div class="value">${value}</div><div class="hint">${hint}</div></div>`;
 
-    page().innerHTML = head("Member", "Semua pembeli Exclusive Member, toolkit, dan tim. Klik nama untuk melihat detail.",
+    page().innerHTML = head("Membership", "Member Dzerofour Patch Exclusive Member dan Tester Team. Klik nama untuk melihat detail.",
       `<button class="btn" id="member-csv">${ic("download")}Unduh</button>`) + memberViews("daftar") + `
       <div class="grid stats">
         ${stat("aktif", "Member aktif", active.length, `Nasional ${active.filter((m) => m.region === "nasional").length} · Internasional ${active.filter((m) => m.region === "internasional").length}`)}
@@ -1084,8 +1164,8 @@
       $("#member-table").innerHTML = rows.length ? `<table class="list members"><thead><tr>${th("nama", "Nama")}<th>Status</th>${th("sampai", "Berlaku sampai")}<th>Akun login</th>${th("login", "Login terakhir")}${th("aktif", "Hari aktif (30 hari)")}</tr></thead><tbody>
         ${shown.map((m) => { const d = Number(m.active_days_30d || 0), seen = lastSeen(m), idle = seen && daysSince(seen) >= IDLE_DAYS && m.has_access;
           return `<tr class="click" data-member="${m.id}">
-          <td><div class="cell-main">${esc(m.name || "—")}${m.is_team ? ` <span class="badge info">Tim</span>` : ""} ${regionBadge(m.region)}</div><div class="cell-sub">${esc(m.email)}</div></td>
-          <td>${statusBadge(m)}${m.toolkits?.length && m.status !== "tanpa-member" ? `<div class="cell-sub">+ ${m.toolkits.length} toolkit</div>` : ""}</td>
+          <td><div class="cell-main">${esc(m.name || "—")}${m.is_team ? ` <span class="badge info">Tester</span>` : ""} ${regionBadge(m.region)}${m.is_client ? ` <span class="badge line-t" title="${esc((m.toolkits || []).join(", "))}">Juga klien</span>` : ""}</div><div class="cell-sub">${esc(m.email)}</div></td>
+          <td>${statusBadge(m)}</td>
           <td class="nowrap">${m.last_day ? fmtDay(m.last_day) : m.status === "tanpa-batas" ? "Tanpa batas" : "—"}<div class="cell-sub">${daysText(m.days_left)}</div></td>
           <td>${accountBadge(m)}</td>
           <td class="nowrap"><span class="${idle ? "warn-text" : "cell-sub"}">${seen ? ago(seen) : "Belum pernah"}</span>
@@ -1112,7 +1192,7 @@
   function downloadMembers(rows, tag) {
     const cell = (v) => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const head = ["Nama", "Email", "WhatsApp", "Wilayah", "Status", "Berlaku sampai", "Sisa hari", "Akun login", "Login terakhir",
-      "Hari aktif 30 hari", "Login 30 hari", "PC 30 hari", "Toolkit", "Tim", "Catatan"];
+      "Hari aktif 30 hari", "Login 30 hari", "PC 30 hari", "Toolkit", "Tester Team", "Catatan"];
     // Nomor WA ditulis sebagai teks (="0812…") supaya Excel tidak membuang angka 0 di depan.
     const body = rows.map((m) => [m.name, m.email, m.whatsapp ? `="${String(m.whatsapp).replace(/"/g, "")}"` : "",m.region === "nasional" ? "Nasional" : m.region === "internasional" ? "Internasional" : "",
       (MEMBER_STATUS[m.status] || [m.status])[0], m.status === "tanpa-batas" ? "Tanpa batas" : m.last_day || "", m.days_left ?? "",
@@ -1126,6 +1206,103 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
     toast(`${rows.length} member diunduh.`);
+  }
+
+  // ── Toolkit ─────────────────────────────────────────────
+  // Alamat: #toolkit/<kode produk atau semua>/<filter>. Satu baris per klien per toolkit (view toolkit_clients).
+  const TK_FILTERS = [
+    ["aktif", "Aktif", (t) => t.status === "aktif"],
+    // Member (yang juga klien) dikirimi data login dari menu Membership.
+    ["belum-kirim", "Belum kirim akun", (t) => t.status === "aktif" && !t.account_sent_at && !t.is_member],
+    ["semua", "Semua", () => true],
+  ];
+  const TK_STATUS = { aktif: ["Aktif", "ok"], habis: ["Habis", ""], dicabut: ["Dicabut", "danger"], blokir: ["Diblokir", "danger"] };
+  const tkStatusBadge = (t) => { const [l, c] = TK_STATUS[t.status] || [t.status, ""]; return `<span class="badge ${c}">${l}</span>`; };
+  let tkQuery = "";
+  let tkRegion = "semua";
+
+  pages.toolkit = async (arg = "semua") => {
+    const [prodArg = "semua", fArg = "aktif"] = String(arg).split("/");
+    const [rows, products] = await Promise.all([db.get("toolkit_clients", "select=*&order=bought_at.desc"), db.get("products", "select=*&order=sort")]);
+    S.products = products;
+    const kits = toolkitProducts();
+    const kit = kits.find((p) => p.code === prodArg);
+    const f = TK_FILTERS.find((x) => x[0] === fArg) || TK_FILTERS[0];
+    const base = `toolkit/${kit ? kit.code : "semua"}`;
+    const ofKit = (code) => rows.filter((t) => !code || t.product_code === code);
+    const sales = (list) => {
+      const idr = list.filter((t) => t.currency === "IDR").reduce((a, t) => a + Number(t.price || 0), 0);
+      const usd = list.filter((t) => t.currency === "USD").reduce((a, t) => a + Number(t.price || 0), 0);
+      return usd ? `${money("IDR", idr)} · ${money("USD", usd)}` : money("IDR", idr);
+    };
+    const nClients = (list) => new Set(list.filter((t) => t.status === "aktif").map((t) => t.customer_id)).size;
+    const inKit = ofKit(kit?.code);
+    const reg = REGIONS.find((x) => x[0] === tkRegion) || REGIONS[0];
+    const inRegion = inKit.filter(reg[2]);
+
+    page().innerHTML = head("Toolkit", "Klien yang membeli toolkit. Sekali beli, berlaku selamanya. Klik nama untuk melihat detail.",
+      `<button class="btn" id="tk-csv">${ic("download")}Unduh</button>`) + `
+      <div class="grid stats tk-sum">
+        <div class="card stat link${!kit ? " on" : ""}" data-go="toolkit/semua/${f[0]}"><div class="label">Semua toolkit</div><div class="value">${nClients(rows)}</div>
+          <div class="hint">klien aktif · ${sales(rows)}</div></div>
+        ${kits.map((p) => { const mine = ofKit(p.code); return `<div class="card stat link${kit?.code === p.code ? " on" : ""}" data-go="toolkit/${p.code}/${f[0]}">
+          <div class="label">${esc(p.name)}${p.on_sale ? "" : ` <span class="badge">Tidak dijual</span>`}</div><div class="value">${nClients(mine)}</div>
+          <div class="hint">klien aktif · ${sales(mine)}</div></div>`; }).join("")}
+      </div>
+      <div class="toolbar">
+        <div class="search">${ic("search")}<input type="text" id="tk-search" inputmode="search" enterkeyhint="search" placeholder="Cari nama, email, atau nomor WA" value="${esc(tkQuery)}"></div>
+        <div class="seg region" role="group" aria-label="Wilayah">${REGIONS.filter(([k, , fn]) => k !== "lainnya" || inKit.some(fn)).map(([k, l, fn]) =>
+          `<button type="button" class="${k === reg[0] ? "on" : ""}" data-tk-region="${k}">${l}<span class="n">${inKit.filter(fn).length}</span></button>`).join("")}</div>
+      </div>
+      <div class="tabs">${TK_FILTERS.map(([k, l, fn]) => { const n = inRegion.filter(fn).length;
+        return k !== "belum-kirim" || n || k === f[0] ? `<button class="tab${k === f[0] ? " active" : ""}" data-go="${base}/${k}">${l}<span class="n">${n}</span></button>` : ""; }).join("")}</div>
+      ${f[0] === "belum-kirim" ? `<div class="note mb">Klien yang belum menerima data login. Buka namanya, lalu kirim lewat WhatsApp.</div>` : ""}
+      <div class="card table-wrap" id="tk-table"></div>
+      <p class="help">Harga dan kode order dari order yang disetujui. Akses yang diberikan admin (misalnya untuk uji Tester Team) tidak punya order.</p>`;
+
+    let shown = [];
+    const draw = () => {
+      const q = tkQuery.trim().toLowerCase(), digits = q.replace(/\D/g, "");
+      shown = inRegion.filter(f[2]).filter((t) => !q || (t.name || "").toLowerCase().includes(q) || t.email.includes(q)
+        || (digits.length >= 4 && waNumber(t.whatsapp).includes(waNumber(digits) || digits)));
+      $("#tk-table").innerHTML = shown.length ? `<table class="list"><thead><tr><th>Nama</th>${kit ? "" : "<th>Toolkit</th>"}<th>Tanggal beli</th>
+        <th class="num">Harga</th><th>Akun login</th><th>Status</th></tr></thead><tbody>
+        ${shown.map((t) => `<tr class="click" data-member="${t.customer_id}">
+          <td><div class="cell-main">${esc(t.name || "—")} ${regionBadge(t.region)}${t.is_member ? ` <span class="badge line-m">Juga member</span>` : ""}</div>
+            <div class="cell-sub">${esc(t.email)}${t.whatsapp ? " · " + esc(t.whatsapp) : ""}</div></td>
+          ${kit ? "" : `<td>${esc(t.product_name)}</td>`}
+          <td class="nowrap">${fmtDate(t.bought_at)}${t.order_code ? `<div class="cell-sub mono">${esc(t.order_code)}</div>` : `<div class="cell-sub">${esc(SOURCE[t.source] || t.source || "")}</div>`}</td>
+          <td class="num nowrap">${t.price != null ? money(t.currency, t.price) : `<span class="faint">—</span>`}</td>
+          <td>${t.account_sent_at ? `<span class="badge ok">Terkirim via ${t.account_sent_via === "email" ? "Email" : "WhatsApp"}</span>`
+            : t.status === "aktif" ? `<span class="badge warn">Belum dikirim</span>` : `<span class="faint">—</span>`}</td>
+          <td>${tkStatusBadge(t)}</td></tr>`).join("")}</tbody></table>`
+        : rows.length ? empty(q ? "Tidak ada yang cocok" : "Tidak ada klien di sini", q ? "Coba kata kunci lain." : reg[0] !== "semua" ? "Coba pilih wilayah Semua." : "")
+        : empty("Belum ada klien toolkit", "Klien muncul di sini setelah order toolkit disetujui, atau setelah akses toolkit diberikan dari detail orangnya.");
+    };
+    draw();
+    $("#tk-search").addEventListener("input", debounce((e) => { tkQuery = e.target.value; draw(); }, 120));
+    $$("[data-tk-region]").forEach((b) => b.onclick = () => { tkRegion = b.dataset.tkRegion; rerender(true); });
+    $("#tk-csv").onclick = () => downloadCsv(`toolkit-${kit ? kit.code : "semua"}-${f[0]}`,
+      ["Nama", "Email", "WhatsApp", "Wilayah", "Toolkit", "Tanggal beli", "Kode order", "Mata uang", "Harga", "Akun login", "Status", "Juga member"],
+      shown.map((t) => [t.name, t.email, t.whatsapp ? `="${String(t.whatsapp).replace(/"/g, "")}"` : "",
+        t.region === "nasional" ? "Nasional" : t.region === "internasional" ? "Internasional" : "", t.product_name,
+        t.bought_at ? todayWibOf(t.bought_at) : "", t.order_code, t.currency, t.price ?? "",
+        t.account_sent_at ? `Terkirim via ${t.account_sent_via === "email" ? "Email" : "WhatsApp"}` : "Belum dikirim",
+        (TK_STATUS[t.status] || [t.status])[0], t.is_member ? "Ya" : ""]), "klien");
+    if (canHover) $("#tk-search").focus();
+  };
+  const todayWibOf = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
+
+  // CSV untuk Excel: pemisah titik koma, UTF-8 dengan BOM.
+  function downloadCsv(name, head, body, what) {
+    const cell = (v) => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const text = "﻿" + [head, ...body].map((r) => r.map(cell).join(";")).join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+    a.download = `${name}-${todayWib()}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+    toast(`${body.length} ${what} diunduh.`);
   }
 
   // ── Juara member teraktif ───────────────────────────────
@@ -1148,7 +1325,7 @@
         <div class="cell-sub">${r.logins} login · terakhir ${ago(r.last_at)}</div>
         ${r.whatsapp ? `<button type="button" class="btn wa sm" data-congrats="${r.rank}">Ucapkan selamat</button>` : ""}
       </div>`;
-    page().innerHTML = head("Member", "Member yang paling rajin membuka Dzerofour Launcher.") + memberViews("juara") + `
+    page().innerHTML = head("Membership", "Member yang paling rajin membuka Dzerofour Launcher.") + memberViews("juara") + `
       <div class="toolbar">
         <div class="seg" role="group" aria-label="Periode">${CHAMP_PERIODS.map(([k, l]) => `<button type="button" class="${k === champPeriod ? "on" : ""}" data-champ-period="${k}">${l}</button>`).join("")}</div>
         <div class="seg" role="group" aria-label="Wilayah">${REGIONS.filter(([k]) => k !== "lainnya").map(([k, l]) => `<button type="button" class="${k === champRegion ? "on" : ""}" data-champ-region="${k}">${l}</button>`).join("")}</div>
@@ -1192,6 +1369,10 @@
     const d = await db.rpc("customer_detail", { p_customer: id });
     const m = d.customer;
     const periods = d.periods || [];
+    const memberPeriods = periods.filter((p) => (p.product_kind || productKind(p.product_code)) === "member");
+    const toolkitPeriods = periods.filter((p) => (p.product_kind || productKind(p.product_code)) === "toolkit");
+    const kits = d.toolkits || [];
+    const client = clientOnly(m);
     const now = Date.now();
     const periodState = (p) => p.revoked_at ? ["Dicabut", "danger"] : new Date(p.starts_at).getTime() > now ? ["Belum mulai", ""]
       : !p.ends_at || new Date(p.ends_at).getTime() > now ? ["Berjalan", "ok"] : ["Selesai", ""];
@@ -1200,33 +1381,44 @@
     else if (m.last_day) main = `<div class="muted">${m.days_left < 0 ? "Berakhir pada" : "Berlaku sampai"}</div><div class="big-date">${fmtDay(m.last_day, true)}</div><div>${statusBadge(m)} <span class="muted">${daysText(m.days_left)}</span></div>`;
     else main = `<div class="muted">Belum berlangganan Exclusive Member.</div>`;
     const many = d.devices_30d > 3;
+    const periodTable = (list) => list.length ? `<div class="table-wrap mt"><table class="list"><thead><tr><th>Produk</th><th>Periode</th><th>Asal</th><th></th></tr></thead><tbody>
+      ${list.map((p) => { const [l, c] = periodState(p); return `<tr>
+        <td>${esc(p.product_name)}<div><span class="badge ${c}">${l}</span></div></td>
+        <td class="nowrap">${fmtDate(p.starts_at)} – ${p.last_day ? fmtDay(p.last_day) : p.product_kind === "toolkit" ? "selamanya" : "tanpa batas"}${p.revoke_reason ? `<div class="cell-sub">${esc(p.revoke_reason)}</div>` : ""}</td>
+        <td>${esc(SOURCE[p.source] || p.source)}${p.order_code ? `<div class="cell-sub mono">${esc(p.order_code)}</div>` : ""}</td>
+        <td class="right">${p.revoked_at ? "" : `<button class="btn ghost sm" data-revoke="${p.id}">Cabut</button>`}</td></tr>`; }).join("")}
+      </tbody></table></div>` : "";
+    const memberCard = `<div class="card pad"><h3 class="line-head lm">Membership</h3>${main}
+          <div class="mt"><button class="btn sm" data-grant="member">${client ? "Beri akses Exclusive Member" : "Tambah masa aktif"}</button></div>
+          ${periodTable(memberPeriods)}
+        </div>`;
+    const toolkitCard = `<div class="card pad"><h3 class="line-head lt">Toolkit</h3>
+          ${kits.length ? `<div class="tk-own">${kits.map((t) => `<div class="tk-item"><div><b>${esc(t.product_name)}</b> ${tkStatusBadge(t)}</div>
+            <div class="cell-sub">Sejak ${fmtDate(t.bought_at)}${t.order_code ? ` · <span class="mono">${esc(t.order_code)}</span>` : ""}${t.price != null ? ` · ${money(t.currency, t.price)}` : ""}${t.last_day ? ` · sampai ${fmtDay(t.last_day)}` : t.status === "aktif" ? " · selamanya" : ""}</div></div>`).join("")}</div>`
+            : `<p class="muted" style="margin:0">Belum punya toolkit.</p>`}
+          <div class="mt"><button class="btn sm" data-grant="toolkit">Beri akses toolkit</button></div>
+          ${periodTable(toolkitPeriods)}
+        </div>`;
 
     dr.innerHTML = `
       <div class="drawer-head"><button class="icon-btn back" data-close title="Kembali">${ic("back")}</button>
-        <div class="grow"><h2>${esc(m.name || m.email)}</h2><div class="muted">${esc(m.email)}</div><div class="flex" style="margin-top:6px">${statusBadge(m)}${m.is_team ? `<span class="badge info">Tim</span>` : ""}</div></div>
+        <div class="grow"><h2>${esc(m.name || m.email)}</h2><div class="muted">${esc(m.email)}</div><div class="flex" style="margin-top:6px">${statusBadge(m)}${m.is_team ? `<span class="badge info">Tester Team</span>` : ""}
+          ${!client && m.is_client ? `<span class="badge line-t">Juga klien toolkit</span>` : ""}</div></div>
         <button class="icon-btn close" data-close title="Tutup">${ic("close")}</button></div>
       <div class="drawer-body">
         ${m.banned ? `<div class="note danger"><b>Diblokir.</b> ${esc(m.ban_reason || "")}<br>Member ini tidak bisa masuk ke Dzerofour Launcher.</div>` : ""}
 
-        <div class="card pad"><h3>Langganan</h3>${main}
-          ${m.toolkits?.length ? `<div class="mt"><span class="muted">Toolkit:</span> ${m.toolkits.map((t) => `<span class="badge info">${esc(t)}</span>`).join(" ")}</div>` : ""}
-          <div class="mt"><button class="btn sm" data-grant="${m.id}">Tambah masa aktif</button></div>
-          ${periods.length ? `<div class="table-wrap mt"><table class="list"><thead><tr><th>Produk</th><th>Periode</th><th>Asal</th><th></th></tr></thead><tbody>
-            ${periods.map((p) => { const [l, c] = periodState(p); return `<tr>
-              <td>${esc(p.product_name)}<div><span class="badge ${c}">${l}</span></div></td>
-              <td class="nowrap">${fmtDate(p.starts_at)} – ${p.last_day ? fmtDay(p.last_day) : "tanpa batas"}${p.revoke_reason ? `<div class="cell-sub">${esc(p.revoke_reason)}</div>` : ""}</td>
-              <td>${esc(SOURCE[p.source] || p.source)}${p.order_code ? `<div class="cell-sub mono">${esc(p.order_code)}</div>` : ""}</td>
-              <td class="right">${p.revoked_at ? "" : `<button class="btn ghost sm" data-revoke="${p.id}">Cabut</button>`}</td></tr>`; }).join("")}
-            </tbody></table></div>` : ""}
-        </div>
+        ${client ? toolkitCard + memberCard : memberCard + toolkitCard}
 
         <div class="card pad"><h3>Akun login</h3>
           ${!m.has_access ? `<p class="muted" style="margin:0">Belum ada akses aktif, jadi data login belum bisa dikirim.</p>`
-            : m.banned ? `<p class="muted" style="margin:0">Member diblokir.</p>`
+            : m.banned ? `<p class="muted" style="margin:0">Diblokir.</p>`
             : `<p style="margin:0 0 10px">${m.account_sent_at ? `Terakhir dikirim lewat <b>${m.account_sent_via === "email" ? "Email" : "WhatsApp"}</b>, ${fmtDateTime(m.account_sent_at)}.` : `<span class="badge warn">Belum dikirim</span>`}</p>
-              <div class="flex"><button class="btn primary" data-send="email">${m.account_sent_at ? "Kirim ulang lewat Email" : "Kirim lewat Email"}</button>
+              ${m.whatsapp ? linkNote(m) : ""}
+              <div class="flex">${client ? "" : `<button class="btn primary" data-send="email">${m.account_sent_at ? "Kirim ulang lewat Email" : "Kirim lewat Email"}</button>`}
               ${m.whatsapp ? `<button class="btn wa" data-send="whatsapp">${m.account_sent_at ? "Kirim ulang lewat WhatsApp" : "Kirim lewat WhatsApp"}</button>` : ""}</div>
-              <p class="help">Setiap pengiriman membuat password baru. Password lama otomatis tidak berlaku.</p>`}
+              ${client && !m.whatsapp ? `<p class="muted">Nomor WhatsApp belum diisi. Isi dulu di Data &amp; kontak.</p>` : ""}
+              <p class="help">Setiap pengiriman membuat password baru. Password lama otomatis tidak berlaku.${client ? " Email data login untuk klien toolkit menyusul; untuk sekarang kirim lewat WhatsApp." : ""}</p>`}
         </div>
 
         <div class="card pad"><h3>Data &amp; kontak</h3>
@@ -1246,12 +1438,12 @@
             : `<p class="muted" style="margin:0">Belum pernah masuk ke Dzerofour Launcher.</p>`}
         </div>
 
-        ${(d.orders || []).length ? `<div class="card pad"><h3>Order</h3><table class="list"><tbody>${d.orders.map((o) => `<tr>
+        ${(d.orders || []).length ? `<div class="card pad"><h3>Order</h3><div class="table-wrap"><table class="list"><tbody>${d.orders.map((o) => `<tr>
           <td class="nowrap">${fmtDate(o.submitted_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
-          <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
+          <td>${esc(o.product_name)}<div>${lineBadge(o.product_kind)} ${typeBadge(o.order_type, o.product_kind)}</div></td>
           <td class="num nowrap">${o.status === "approved" ? money(o.currency, o.agreed_price) : money(o.currency, o.list_price)}</td>
           <td>${orderStatusBadge(o.status, !!o.cancelled_at)}${o.status === "rejected" && o.reject_reason ? `<div class="cell-sub">${esc(o.reject_reason)}</div>` : ""}</td>
-          <td class="right">${o.status === "approved" ? `<button class="btn ghost sm" data-cancel-order="${o.id}">Batalkan</button>` : ""}</td></tr>`).join("")}</tbody></table>
+          <td class="right">${o.status === "approved" ? `<button class="btn ghost sm" data-cancel-order="${o.id}">Batalkan</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
           ${d.orders.some((o) => o.status === "approved") ? `<p class="help">Order dobel atau salah setujui? Klik <b>Batalkan</b>: aksesnya dicabut dan pemasukannya dicoret sekaligus.</p>` : ""}</div>` : ""}
 
         ${(d.reminders || []).length ? `<div class="card pad"><h3>Pengingat terkirim</h3><table class="list"><tbody>${d.reminders.map((r) => `<tr>
@@ -1341,7 +1533,7 @@
         toast("Member diblokir."); changed(); drawMember(dr, id);
       }
     });
-    $$("[data-grant]", dr).forEach((b) => b.onclick = async () => { if (await grantDialog(m.email, m.name)) drawMember(dr, id); });
+    $$("[data-grant]", dr).forEach((b) => b.onclick = async () => { if (await grantDialog(m.email, m.name, false, b.dataset.grant)) drawMember(dr, id); });
     $$("[data-delete-member]", dr).forEach((b) => b.onclick = () => deleteMember(m, b));
   }
 
@@ -1376,17 +1568,20 @@
     rerender();
   }
 
-  async function grantDialog(email, name, team = false) {
-    const opts = S.products.map((p) => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join("");
+  // kind: "member" (Exclusive Member) atau "toolkit" (pilihan toolkit, bawaan selamanya).
+  async function grantDialog(email, name, team = false, kind = "member") {
+    const tk = kind === "toolkit";
+    const opts = S.products.filter((p) => p.kind === kind).map((p) => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join("");
     const r = await modal({
-      title: team ? "Tambah anggota tim" : "Tambah masa aktif",
+      title: team ? "Tambah anggota Tester Team" : tk ? "Beri akses toolkit" : "Tambah masa aktif",
       body: `${team ? `<label class="field"><span>Email (akun Google anggota)</span><input type="email" name="email" placeholder="nama@gmail.com"></label>
           <label class="field"><span>Nama</span><input type="text" name="name"></label>`
+          : tk ? `<p class="muted">Untuk uji Tester Team, hadiah, atau koreksi. Tidak masuk Keuangan. Pembelian toolkit biasa cukup lewat order.</p>`
           : `<p class="muted">Untuk hadiah, kompensasi, atau koreksi. Tidak masuk Keuangan. Bila masih ada masa aktif, tambahan ini disambung di akhirnya.</p>`}
         ${team ? `<input type="hidden" name="product" value="${MEMBER_PRODUCT}"><input type="hidden" name="months" value="">`
-          : `<label class="field"><span>Produk</span><select name="product">${opts}</select></label>
-          <label class="field"><span>Lama</span><select name="months"><option value="1">1 bulan</option><option value="3">3 bulan</option><option value="6">6 bulan</option><option value="12" selected>12 bulan</option><option value="">Tanpa batas</option></select></label>
-          <label class="field"><span>Alasan</span><input type="text" name="note" placeholder="Contoh: kompensasi server down"></label>`}`,
+          : `<label class="field"><span>${tk ? "Toolkit" : "Produk"}</span><select name="product">${opts}</select></label>
+          <label class="field"><span>Lama</span><select name="months"><option value="1">1 bulan</option><option value="3">3 bulan</option><option value="6">6 bulan</option><option value="12"${tk ? "" : " selected"}>12 bulan</option><option value=""${tk ? " selected" : ""}>${tk ? "Selamanya" : "Tanpa batas"}</option></select></label>
+          <label class="field"><span>Alasan</span><input type="text" name="note" placeholder="${tk ? "Contoh: uji Tester Team" : "Contoh: kompensasi server down"}"></label>`}`,
       buttons: [{ label: "Batal", value: null }, {
         label: team ? "Tambahkan" : "Tambah", value: true, cls: "primary", submit: true,
         validate: (x) => team ? (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x.email || "").trim()) ? "Isi email yang benar." : "")
@@ -1399,9 +1594,9 @@
       p_team: team, p_name: team ? r.data.name : name, p_note: team ? "Anggota tim" : r.data.note,
     }));
     if (!res) return false;
-    toast(team ? "Anggota tim ditambahkan." : "Masa aktif ditambahkan.");
+    toast(team ? "Anggota Tester Team ditambahkan." : tk ? "Akses toolkit diberikan." : "Masa aktif ditambahkan.");
     changed();
-    if (team) await askSendAccount(res.customer_id, "Anggota tim ditambahkan dengan akses tanpa batas.");
+    if (team) await askSendAccount(res.customer_id, "Anggota Tester Team ditambahkan dengan akses tanpa batas.");
     return true;
   }
 
@@ -1438,17 +1633,25 @@
   // ── Produk & Harga ──────────────────────────────────────
   pages.produk = async () => {
     S.products = await db.get("products", "select=*&order=sort");
-    page().innerHTML = head("Produk & Harga", "Harga baru berlaku untuk order berikutnya. Order lama tidak berubah.",
-      `<button class="btn primary" id="new-toolkit">Tambah toolkit</button>`) + `
-      <div class="note mb">Pilihan produk di Google Form diperbarui otomatis setiap pagi pukul 08.00. Hanya produk berstatus <b>Dijual</b> yang tampil di Form.</div>
-      <div class="card table-wrap"><table class="list"><thead><tr><th>Produk</th><th class="num">Harga</th><th class="num">Perpanjangan</th><th>Lama akses</th><th>Status</th><th></th></tr></thead><tbody>
-        ${S.products.map((p, i) => `<tr><td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub">${p.kind === "member" ? "Exclusive Member" : "Toolkit"}</div></td>
+    const today = todayWib().replace(/-/g, "");
+    const table = (kind) => { const list = S.products.map((p, i) => [p, i]).filter(([p]) => p.kind === kind); return `
+      <h2 class="line-head ${kind === "member" ? "lm" : "lt"}">${kind === "member" ? "Membership" : "Toolkit"}</h2>
+      <div class="card table-wrap mb">${list.length ? `<table class="list"><thead><tr><th>Produk</th><th class="num">Harga</th>${kind === "member" ? `<th class="num">Perpanjangan</th>` : ""}<th>Lama akses</th>
+        <th>Kode order</th><th>Link unduh</th><th>Status</th><th></th></tr></thead><tbody>
+        ${list.map(([p, i]) => `<tr><td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub mono">${esc(p.code)}</div></td>
           <td class="num nowrap">${money("IDR", p.price_idr)}<div class="cell-sub">${money("USD", p.price_usd)}</div></td>
-          <td class="num nowrap">${p.renew_idr == null ? `<span class="faint">—</span>` : `${money("IDR", p.renew_idr)}<div class="cell-sub">${money("USD", p.renew_usd)}</div>`}</td>
+          ${kind === "member" ? `<td class="num nowrap">${p.renew_idr == null ? `<span class="faint">—</span>` : `${money("IDR", p.renew_idr)}<div class="cell-sub">${money("USD", p.renew_usd)}</div>`}</td>` : ""}
           <td>${p.duration_months ? `${p.duration_months} bulan` : "Selamanya"}</td>
+          <td class="nowrap"><span class="badge mono">${esc(p.order_prefix || "D04")}</span><div class="cell-sub mono">${esc(p.order_prefix || "D04")}-${today}-001</div></td>
+          <td>${downloadUrl(p) ? `<span class="badge ok">Ada</span>` : `<span class="badge warn">Belum diisi</span>`}</td>
           <td>${p.on_sale ? `<span class="badge ok">Dijual</span>` : `<span class="badge">Tidak dijual</span>`}</td>
           <td class="right"><button class="btn sm" data-product="${i}">Ubah</button></td></tr>`).join("")}
-      </tbody></table></div>`;
+      </tbody></table>` : empty("Belum ada produk")}</div>`; };
+    page().innerHTML = head("Produk & Harga", "Harga baru berlaku untuk order berikutnya. Order lama tidak berubah.",
+      `<button class="btn primary" id="new-toolkit">Tambah toolkit</button>`) + `
+      <div class="note mb">Pilihan produk di Google Form diperbarui otomatis setiap pagi pukul 08.00. Hanya produk berstatus <b>Dijual</b> yang tampil di Form.
+        Setiap produk punya <b>kode order</b> sendiri; kode order lama tidak berubah.</div>
+      ${table("member")}${table("toolkit")}`;
     $$("[data-product]").forEach((b) => b.onclick = () => productDialog(S.products[Number(b.dataset.product)]));
     $("#new-toolkit").onclick = () => productDialog(null);
   };
@@ -1462,14 +1665,22 @@
       body: `<label class="field"><span>Nama produk</span><input type="text" name="name" value="${v(p.name)}"></label>
         <div class="row2"><label class="field"><span>Harga Nasional</span><div class="money-input"><span>Rp</span><input type="text" inputmode="numeric" name="price_idr" value="${v(p.price_idr)}"></div></label>
         <label class="field"><span>Harga Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="price_usd" value="${v(p.price_usd)}"></div></label></div>
-        <div class="row2"><label class="field"><span>Perpanjangan Nasional</span><div class="money-input"><span>Rp</span><input type="text" inputmode="numeric" name="renew_idr" value="${v(p.renew_idr)}"></div></label>
+        ${p.kind === "member" ? `<div class="row2"><label class="field"><span>Perpanjangan Nasional</span><div class="money-input"><span>Rp</span><input type="text" inputmode="numeric" name="renew_idr" value="${v(p.renew_idr)}"></div></label>
         <label class="field"><span>Perpanjangan Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="renew_usd" value="${v(p.renew_usd)}"></div></label></div>
-        <div class="help" style="margin:-6px 0 12px">Kosongkan harga perpanjangan bila produk ini tidak punya harga perpanjangan.</div>
+        <div class="help" style="margin:-6px 0 12px">Kosongkan harga perpanjangan bila produk ini tidak punya harga perpanjangan.</div>` : ""}
         <label class="field"><span>Lama akses (bulan)</span><input type="text" inputmode="numeric" name="duration_months" value="${v(p.duration_months)}" placeholder="Kosong = selamanya"></label>
+        <div class="row2"><label class="field"><span>Awalan kode order</span><input type="text" name="order_prefix" value="${v(p.order_prefix || (isNew ? "" : "D04"))}" maxlength="8" autocapitalize="characters" placeholder="Contoh: FACE">
+          <div class="help">Huruf besar dan angka, paling banyak 8. Contoh kode: <span class="mono">${esc(p.order_prefix || "FACE")}-${todayWib().replace(/-/g, "")}-001</span>. Kode order lama tidak berubah.</div></label>
+        <label class="field"><span>Link unduh</span><input type="url" name="download_url" value="${v(p.download_url || (p.kind === "member" ? setting("download_url") : ""))}" placeholder="https://…">
+          <div class="help">Dicantumkan di pesan data login${p.kind === "toolkit" ? " untuk klien toolkit ini" : ""}.</div></label></div>
+        <label class="field"><span>Link form order <em class="faint">(bila produk ini punya form sendiri)</em></span><input type="url" name="form_url" value="${v(p.form_url)}" placeholder="Kosong = memakai form order utama">
+          <div class="help">Nanti diisi otomatis oleh Apps Script. Kosong berarti pembeli memakai form order utama.</div></label>
         <label class="choice"><input type="checkbox" name="on_sale" value="1"${p.on_sale ? " checked" : ""}><span><b>Dijual</b><br><span class="muted">Tampil sebagai pilihan di Google Form.</span></span></label>`,
       buttons: [{ label: "Batal", value: null }, {
         label: "Simpan", value: true, cls: "primary", submit: true,
-        validate: (x) => !String(x.name || "").trim() ? "Isi nama produk." : parseMoney("IDR", x.price_idr) === null ? "Isi harga Rupiah." : parseMoney("USD", x.price_usd) === null ? "Isi harga USD." : "",
+        validate: (x) => !String(x.name || "").trim() ? "Isi nama produk." : parseMoney("IDR", x.price_idr) === null ? "Isi harga Rupiah." : parseMoney("USD", x.price_usd) === null ? "Isi harga USD."
+          : String(x.order_prefix || "").trim() && !/^[A-Za-z0-9]{1,8}$/.test(String(x.order_prefix).trim()) ? "Awalan kode order hanya huruf dan angka, paling banyak 8."
+          : [x.download_url, x.form_url].some((u) => String(u || "").trim() && !/^https?:\/\//i.test(String(u).trim())) ? "Link harus diawali https://" : "",
       }],
     });
     if (!r) return;
@@ -1482,21 +1693,26 @@
       price_idr: parseMoney("IDR", x.price_idr), price_usd: parseMoney("USD", x.price_usd),
       renew_idr: parseMoney("IDR", x.renew_idr), renew_usd: parseMoney("USD", x.renew_usd),
       duration_months: months ? Number(months) : null, on_sale: !!x.on_sale, sort: p.sort,
+      order_prefix: String(x.order_prefix || "").trim().toUpperCase(), download_url: String(x.download_url || "").trim(), form_url: String(x.form_url || "").trim(),
     } }).then(() => true));
-    if (ok) { toast("Produk disimpan."); rerender(); }
+    if (ok) {
+      toast("Produk disimpan.");
+      db.get("settings", "select=key,value").then((rows) => { S.settings = Object.fromEntries(rows.map((r) => [r.key, r.value])); }).catch(() => {});
+      rerender();
+    }
   }
 
   // ── Tim ─────────────────────────────────────────────────
   pages.tim = async () => {
     const team = (await loadMembers(true)).filter((m) => m.is_team);
-    page().innerHTML = head("Tim", "Tester dan anggota tim Dzerofour. Akses tanpa batas dan tidak dihitung sebagai pemasukan.",
-      `<button class="btn primary" id="add-team">Tambah anggota tim</button>`) + `
+    page().innerHTML = head("Tester Team", "Anggota Tester Team Dzerofour. Akses Exclusive Member tanpa batas dan tidak dihitung sebagai pemasukan.",
+      `<button class="btn primary" id="add-team">Tambah anggota</button>`) + `
       <div class="card table-wrap">${team.length ? `<table class="list"><thead><tr><th>Nama</th><th>Status</th><th>Akun login</th><th>Login terakhir</th></tr></thead><tbody>
         ${team.map((m) => `<tr class="click" data-member="${m.id}"><td><div class="cell-main">${esc(m.name || "—")}</div><div class="cell-sub">${esc(m.email)}</div></td>
           <td>${m.has_access ? statusBadge(m) : `<span class="badge">Tidak aktif</span>`}</td><td>${accountBadge(m)}</td>
           <td class="cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td></tr>`).join("")}</tbody></table>`
-        : empty("Belum ada anggota tim")}</div>
-      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya.</p>`;
+        : empty("Belum ada anggota Tester Team")}</div>
+      <p class="faint">Untuk mengeluarkan anggota: buka namanya, lalu klik <b>Cabut</b> pada periode aksesnya. Untuk menguji toolkit: buka namanya, lalu <b>Beri akses toolkit</b>.</p>`;
     $("#add-team").onclick = async () => { if (await grantDialog("", "", true)) rerender(); };
   };
 
@@ -1602,8 +1818,9 @@
           <form id="links">
             <label class="field"><span>Link form order</span><div class="flex"><input type="text" readonly value="${esc(setting("form_url") || "")}" style="flex:1" placeholder="Diisi otomatis oleh Apps Script">
               ${setting("form_url") ? `<button class="btn" type="button" data-copy="${esc(setting("form_url"))}">Salin</button>` : ""}</div></label>
-            <label class="field"><span>Link unduh Dzerofour Patch</span><input type="url" name="download_url" value="${esc(setting("download_url") || "")}" placeholder="https://drive.google.com/…">
-              <div class="help">Dicantumkan di pesan data login.</div></label>
+            <label class="field"><span>Link unduh</span><div class="flex"><input type="text" readonly value="${esc(downloadUrl(S.products.find((p) => p.code === MEMBER_PRODUCT)))}" style="flex:1" placeholder="Belum diisi">
+              <button class="btn" type="button" data-go="produk">Ubah</button></div>
+              <div class="help">Link unduh setiap produk (Dzerofour Patch dan toolkit) sekarang diatur di <b>Produk &amp; Harga</b>.</div></label>
             <label class="field"><span>Website informasi</span><input type="url" name="info_url" value="${esc(setting("info_url") || "")}"></label>
             <label class="field"><span>Nomor WhatsApp admin</span><input type="text" name="admin_whatsapp" value="${esc(setting("admin_whatsapp") || "")}" placeholder="081234567890">
               <div class="help">Dicantumkan di email pengingat, supaya member bisa menghubungi admin.</div></label>
@@ -1677,11 +1894,19 @@
     const q = (t, a) => `<details><summary>${t}</summary>${a}</details>`;
     page().innerHTML = head("Bantuan", "Panduan singkat pekerjaan sehari-hari.") + `<div class="card pad faq">
       ${q("Alur pembeli baru dari awal sampai selesai", `<ol>
-        <li>Pembeli chat WhatsApp. Kirim <b>link form order</b> (tombol <b>Salin</b> ada di Beranda).</li>
+        <li>Pembeli chat WhatsApp. Kirim <b>link form order</b> (tombol <b>Salin</b> ada di Beranda, bagian <b>Link order</b>).</li>
         <li>Pembeli mengisi form dan wajib melampirkan bukti bayar berupa gambar (foto atau screenshot). Order muncul di menu <b>Order</b>.</li>
         <li>Periksa bukti bayar (klik gambarnya untuk memperbesar). Cocokkan dengan mutasi rekening.</li>
         <li>Isi <b>Harga yang dibayar</b> bila berbeda dari harga daftar, lalu klik <b>Setujui</b>.</li>
         <li>Pilih <b>Kirim lewat Email</b> atau <b>Kirim lewat WhatsApp</b> untuk mengirim email dan password login.</li></ol>`)}
+      ${q("Membership dan Toolkit", `<ul>
+        <li><b>Membership</b>: member Dzerofour Patch Exclusive Member dan Tester Team. Berlangganan 12 bulan, ada pengingat masa habis.</li>
+        <li><b>Toolkit</b>: <b>klien</b> yang membeli toolkit (PES Face Toolkit, dan lainnya). Sekali beli, berlaku selamanya, tanpa pengingat.</li>
+        <li>Satu orang bisa keduanya. Tandanya <b>Juga klien</b> di Membership dan <b>Juga member</b> di Toolkit. Detail orangnya tetap satu, dengan bagian Membership dan Toolkit.</li>
+        <li>Di menu <b>Order</b>, pilih <b>Semua</b>, <b>Membership</b>, atau <b>Toolkit</b> di atas tab.</li>
+        <li>Setiap produk punya kode order sendiri: <span class="mono">D04-…</span> untuk Membership, <span class="mono">FACE-…</span>, <span class="mono">DB-…</span>, <span class="mono">UNI-…</span>, <span class="mono">HEX-…</span> untuk toolkit.</li></ul>`)}
+      ${q("Mengirim data login ke klien toolkit", `<p>Sama seperti member: setelah order disetujui, pilih <b>Kirim lewat WhatsApp</b>. Pesannya berisi link unduh toolkit yang dibeli. Untuk sekarang klien toolkit dikirimi lewat WhatsApp saja. Bila muncul peringatan <b>link unduh belum diisi</b>, minta pemilik mengisinya di <b>Produk &amp; Harga</b>.</p>
+        <p>Klien yang sudah punya akun (misalnya member yang membeli toolkit) tidak perlu dikirimi lagi; cukup klik <b>Kabari lewat WhatsApp</b>.</p>`)}
       ${q("Bukti bayar tidak jelas atau palsu", `<p>Klik <b>Tolak</b>, pilih alasannya. Pembeli tidak menerima pemberitahuan otomatis, jadi kabari lewat WhatsApp (tombol <b>Chat</b> di kartu order).</p>`)}
       ${q("Order tanpa bukti bayar (tagih bukti bayar)", `<ol>
         <li>Buka <b>Order → Tanpa bukti</b>. Di sini ada semua order berbayar yang belum ada bukti bayarnya, termasuk yang sudah disetujui.</li>
@@ -1700,13 +1925,13 @@
         <li><b>Belum pernah login</b>: data login sudah dikirim tapi belum pernah berhasil masuk. Pastikan pesannya sampai; bila perlu kirim ulang.</li>
         <li><b>Banyak PC</b>: berhasil masuk dari lebih dari 3 PC dalam 30 hari. Periksa riwayat login, mungkin akunnya dipinjamkan.</li></ul>
         <p>Klik judul kolom tabel (di HP: pilihan <b>Urutkan</b>) untuk mengurutkan. Tombol <b>Unduh</b> menyimpan daftar yang sedang tampil sebagai file Excel (CSV).</p>`)}
-      ${q("Juara member teraktif", `<p>Buka <b>Member → Juara teraktif</b>. Peringkat dihitung dari jumlah <b>hari aktif</b> (hari dengan minimal satu kali berhasil masuk launcher); membuka berkali-kali dalam sehari tetap satu hari. Bila sama, yang lebih banyak login di depan.</p>
+      ${q("Juara member teraktif", `<p>Buka <b>Membership → Juara teraktif</b>. Peringkat dihitung dari jumlah <b>hari aktif</b> (hari dengan minimal satu kali berhasil masuk launcher); membuka berkali-kali dalam sehari tetap satu hari. Bila sama, yang lebih banyak login di depan.</p>
         <p>Tim, member diblokir, member tanpa akses, dan akun yang masuk dari lebih dari 3 PC dalam 30 hari tidak ikut. Klik <b>Ucapkan selamat</b> untuk mengirim ucapan lewat WhatsApp.</p>`)}
       ${q("Menghapus member", `<p>Buka member tersebut, gulir ke bawah, klik <b>Hapus member ini</b>, lalu ketik email member untuk konfirmasi. Semua akses, akun login launcher, order, bukti bayar, dan riwayatnya terhapus permanen dan tidak bisa dikembalikan. Untuk pelanggaran yang mungkin perlu dibuka lagi, pakai <b>Blokir</b> saja.</p>`)}
       ${q("Salah menolak order",`<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
       ${q("Ada tanda Kemungkinan dobel di kartu order", `<p>Orang yang sama (email, nomor WA, atau nama sama) sudah mengirim order lain untuk produk ini dalam 7 hari. Klik bukti bayar kedua order dan bandingkan. Bila gambarnya atau transaksinya sama, klik <b>Tolak: dobel dari …</b>. Bila memang dua pembayaran berbeda, klik <b>Setujui</b> lalu centang <b>Sudah saya bandingkan bukti bayarnya</b>.</p>`)}
       ${q("Salah menyetujui order atau order dobel telanjur disetujui", `<p>Buka <b>Order → Disetujui</b> atau bagian <b>Order</b> di detail member, lalu klik <b>Batalkan</b> pada order yang tidak dibayar. Akses dari order itu dicabut, pemasukannya dicoret di Keuangan, dan periode sesudahnya dimajukan sehingga tanggal berakhir member kembali benar. Order pindah ke <b>Ditolak</b> dengan tanda Dibatalkan dan bisa dibuka lagi.</p>`)}
-      ${q("Ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periodenya dan tulis alasannya. Centang <b>Catat refund ke Keuangan</b> dan isi jumlahnya. Pemasukan aslinya tetap di bulan asalnya; refund tercatat di bulan uang dikembalikan.</p>`)}
+      ${q("Ada refund", `<p>Buka orangnya, di bagian <b>Membership</b> atau <b>Toolkit</b> klik <b>Cabut</b> pada periodenya dan tulis alasannya. Centang <b>Catat refund ke Keuangan</b> dan isi jumlahnya. Pemasukan aslinya tetap di bulan asalnya; refund tercatat di bulan uang dikembalikan.</p>`)}
       ${q("Member lupa password atau tidak menerima email", `<p>Buka member tersebut, klik <b>Kirim ulang lewat Email</b> atau <b>Kirim ulang lewat WhatsApp</b>. Password baru dibuat otomatis. Bila email tidak masuk, minta member memeriksa folder Spam, atau kirim lewat WhatsApp.</p>`)}
       ${q("Member bilang tidak bisa masuk ke launcher", `<p>Buka member tersebut dan lihat <b>Riwayat login</b>:</p><ul>
         <li><b>Dipakai di PC lain</b>: normal. Satu akun hanya aktif di satu PC. Minta member login lagi dengan password.</li>
@@ -1803,7 +2028,7 @@
   // ════════════════════════════════════════════════════════ versi baru
   // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
   // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
-  const BUILD = "2026-12-08c";
+  const BUILD = "2026-12-09a";
   let updateShown = false;
   async function checkVersion() {
     if (updateShown || document.hidden) return;
