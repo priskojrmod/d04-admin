@@ -561,7 +561,79 @@
       ${!compact && o.proof_requested_at ? `<span class="faint">Ditagih ${ago(o.proof_requested_at)}</span>` : ""}</div>`;
 
   const ORDER_STATUS = { pending: ["Menunggu", "warn"], approved: ["Disetujui", "ok"], rejected: ["Ditolak", "danger"] };
-  const orderStatusBadge = (s) => { const [l, c] = ORDER_STATUS[s] || [s, ""]; return `<span class="badge ${c}">${l}</span>`; };
+  const orderStatusBadge = (s, cancelled) => { const [l, c] = cancelled ? ["Dibatalkan", ""] : ORDER_STATUS[s] || [s, ""]; return `<span class="badge ${c}">${l}</span>`; };
+
+  // ── Order mirip (kemungkinan dobel) ─────────────────────
+  // Order lain untuk produk yang sama dalam 7 hari dengan email, nomor WA, atau nama yang sama (order_dupes di database).
+  const DUPE_MATCH = { email: "email sama", wa: "nomor WA sama", nama: "nama sama" };
+  const shortCode = (c) => (c ? `…${String(c).slice(-3)}` : "");
+  const span = (min) => { const m = Math.abs(min); return m < 1 ? "kurang dari 1 menit" : m < 60 ? `${m} menit` : m < 1440 ? `${Math.round(m / 60)} jam` : `${Math.round(m / 1440)} hari`; };
+  const dupeWhen = (min) => (Math.abs(min) < 1 ? "dikirim bersamaan" : `${span(min)} ${min < 0 ? "sebelumnya" : "sesudahnya"}`);
+  const loadDupes = (ids) => (ids.length ? db.rpc("order_dupes", { p_ids: ids }).catch(() => ({})) : Promise.resolve({}));
+
+  function dupeBox(o, dupes, urls) {
+    return `<div class="dupe">
+      <div class="dupe-head">${ic("alert")}<div><b>Kemungkinan order dobel.</b> Orang yang sama sudah mengirim order lain untuk produk ini.
+        Buka bukti bayar keduanya. Kalau gambarnya sama atau transaksinya sama, tolak order ini.</div></div>
+      ${dupes.map((x) => `<div class="dupe-row">
+        <div class="dupe-info"><span class="mono">${esc(x.code || "#" + x.id)}</span> ${orderStatusBadge(x.status)}
+          <div class="cell-sub">${esc(dupeWhen(x.minutes))} · ${esc((x.match || []).map((k) => DUPE_MATCH[k] || k).join(", "))} · ${money(x.currency, x.price)}</div></div>
+        ${(x.proof_paths || []).length ? `<div class="proofs inline">${proofTiles(x.proof_paths, urls, true)}</div>` : `<span class="faint">Tanpa bukti</span>`}
+        <button type="button" class="btn sm danger" data-reject-dupe="${o.id}" data-of="${esc(x.code || "#" + x.id)}">Tolak: dobel dari ${esc(shortCode(x.code) || "#" + x.id)}</button>
+      </div>`).join("")}
+    </div>`;
+  }
+
+  async function rejectDupe(id, of, btn) {
+    const ok = await confirmBox("Tolak sebagai order dobel?",
+      `Order ini ditolak dengan alasan <b>Order dobel dari ${esc(of)}</b>. Tidak ada akses dan pemasukan yang dibuat. Bila salah, order bisa dibuka lagi dari tab Ditolak.`,
+      "Tolak order ini", true);
+    if (!ok) return;
+    if (await busy(btn, () => db.rpc("reject_order", { p_order: id, p_reason: `Order dobel dari ${of}` }).then(() => true))) {
+      toast("Order ditolak sebagai order dobel."); changed(); rerender(true);
+    }
+  }
+
+  // Batalkan order yang sudah disetujui: akses dicabut, pemasukan dicoret, periode sesudahnya dimajukan, dalam satu langkah.
+  async function cancelOrder(id, btn) {
+    const p = await busy(btn, () => db.rpc("order_cancel_preview", { p_order: id }));
+    if (!p) return;
+    if (p.status !== "approved") return toast("Order ini sudah tidak berstatus disetujui.", true);
+    const twin = (p.dupes || []).find((x) => x.status === "approved") || (p.dupes || [])[0];
+    const dobel = twin ? `Order dobel. Hanya bayar sekali (${twin.code || "#" + twin.id})` : "Order dobel. Pembeli hanya bayar sekali";
+    const reasons = [[dobel, "Order dobel (pembeli hanya bayar sekali)"], ["Salah setujui", "Salah setujui"]];
+    const periods = p.periods || [];
+    const items = [
+      periods.length ? `Akses dari order ini dicabut: ${periods.map((x) => `${fmtDate(x.starts_at)} – ${x.last_day ? fmtDay(x.last_day) : "tanpa batas"}`).join("; ")}.` : "Order ini tidak punya akses yang masih berjalan.",
+      p.cut_days ? (p.later ? `${p.later} periode yang menyambung sesudahnya dimajukan ${p.cut_days} hari. Masa aktif member berkurang ${p.cut_days} hari.`
+        : `Masa aktif member berkurang ${p.cut_days} hari.`) : "",
+      p.entries ? `Pemasukan ${money(p.currency, p.counted)} dicoret dari Keuangan (${p.entries} transaksi). Catatannya tetap tersimpan.` : "Tidak ada pemasukan yang tercatat untuk order ini.",
+      "Order pindah ke tab Ditolak dengan tanda Dibatalkan. Bila salah, bisa dibuka lagi.",
+    ].filter(Boolean);
+    const r = await modal({
+      title: "Batalkan order ini?",
+      body: `<p><b>${esc(p.name || p.email)}</b> · <span class="mono">${esc(p.code || "#" + p.id)}</span><br><span class="muted">${esc(p.product_name)} · dibayar ${money(p.currency, p.price)}</span></p>
+        ${twin ? `<div class="note warn mb">Mirip order <b>${esc(twin.code || "#" + twin.id)}</b> (${esc(ORDER_STATUS[twin.status]?.[0] || twin.status)}).</div>` : ""}
+        <div class="note mb"><b>Yang terjadi:</b><ul class="tight">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+        ${p.closed ? `<div class="note danger">Pemasukannya ada di bulan yang sudah ditutup, jadi order ini belum bisa dibatalkan. Minta pemilik membuka bulan itu dulu di Keuangan → Tutup Buku.</div>`
+          : `${reasons.map(([v, l], i) => `<label class="choice"><input type="radio" name="reason" value="${esc(v)}"${i === 0 ? " checked" : ""}><span>${esc(l)}</span></label>`).join("")}
+          <label class="choice"><input type="radio" name="reason" value="__lain"><span>Lainnya</span></label>
+          <label class="field"><span>Alasan lainnya</span><input type="text" name="other" placeholder="Tulis alasannya"></label>`}`,
+      buttons: p.closed ? [{ label: "Tutup", value: null }] : [{ label: "Jangan", value: null }, {
+        label: "Batalkan order", value: true, cls: "danger solid", submit: true,
+        validate: (d) => (d.reason === "__lain" && !String(d.other || "").trim() ? "Tulis alasan lainnya." : ""),
+      }],
+    });
+    if (!r) return;
+    const reason = r.data.reason === "__lain" ? r.data.other.trim() : r.data.reason;
+    const res = await busy(btn, () => db.rpc("cancel_order", { p_order: id, p_reason: reason }));
+    if (!res) return;
+    toast(`Order dibatalkan: ${res.periods} periode akses dicabut, ${res.entries} transaksi dicoret${res.shifted ? `, ${res.shifted} periode dimajukan` : ""}.`);
+    changed();
+    const dr = $(".drawer");
+    if (dr) drawMember(dr, dr.dataset.id);
+    if (current.name === "order") rerender(true);
+  }
 
   pages.order = async (tab = "menunggu") => {
     const form = setting("form_url");
@@ -574,8 +646,12 @@
       const [orders, accounts] = await Promise.all([db.get("order_list", "status=eq.pending&order=submitted_at.asc"),
         db.get("fin_accounts", "select=id,name,currency,is_default&active=is.true&order=sort,id").catch(() => [])]);
       S.finAccounts = accounts;
-      const urls = await db.sign(orders.flatMap((o) => o.proof_paths || [])).catch(() => ({}));
-      page().innerHTML = top + (orders.length ? `<div class="orders">${orders.map((o) => orderCard(o, urls)).join("")}</div>`
+      const dupes = S.orderDupes = await loadDupes(orders.map((o) => o.id));
+      const urls = await db.sign([...orders.flatMap((o) => o.proof_paths || []),
+        ...Object.values(dupes).flat().flatMap((x) => (x.proof_paths || []).filter((p) => !isPdf(p)))]).catch(() => ({}));
+      const nDupe = orders.filter((o) => dupes[o.id]).length;
+      page().innerHTML = top + (nDupe ? `<div class="note danger mb flex">${ic("alert")}<span><b>${nDupe} order</b> mirip order lain dari orang yang sama. Cek bukti bayarnya sebelum menyetujui.</span></div>` : "")
+        + (orders.length ? `<div class="orders">${orders.map((o) => orderCard(o, urls, dupes[o.id])).join("")}</div>`
         : `<div class="card">${empty("Tidak ada order yang menunggu", "Order baru dari Google Form akan muncul di sini.")}</div>`);
       return;
     }
@@ -598,18 +674,26 @@
 
     const status = tab === "ditolak" ? "rejected" : "approved";
     const orders = await db.get("order_list", `status=eq.${status}&order=decided_at.desc&limit=200`);
-    const urls = await db.sign(orders.flatMap((o) => (o.proof_paths || []).filter((p) => !isPdf(p)))).catch(() => ({}));
-    page().innerHTML = top + `<div class="card table-wrap">${orders.length ? `<table class="list"><thead><tr>
+    const [urls, dupes] = await Promise.all([db.sign(orders.flatMap((o) => (o.proof_paths || []).filter((p) => !isPdf(p)))).catch(() => ({})),
+      status === "approved" ? loadDupes(orders.map((o) => o.id)) : {}]);
+    const twins = (o) => (dupes[o.id] || []).filter((x) => x.status === "approved");
+    const nTwin = orders.filter((o) => twins(o).length).length;
+    page().innerHTML = top + (nTwin ? `<div class="note warn mb flex">${ic("alert")}<span><b>${nTwin} order</b> yang disetujui mirip order lain yang juga disetujui.
+        Cek apakah pembelinya memang bayar lebih dari sekali. Kalau ternyata dobel, klik <b>Batalkan</b> pada order yang tidak dibayar.</span></div>` : "")
+      + `<div class="card table-wrap">${orders.length ? `<table class="list"><thead><tr>
         <th>Diputuskan</th><th>Pembeli</th><th>Produk</th><th class="num">Harga</th><th>Bukti bayar</th><th>${status === "rejected" ? "Alasan" : "Oleh"}</th><th></th></tr></thead><tbody>
         ${orders.map((o) => `<tr class="${o.customer_id ? "click" : ""}" ${o.customer_id ? `data-member="${o.customer_id}"` : ""}>
-          <td class="nowrap">${fmtDateTime(o.decided_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
+          <td class="nowrap">${fmtDateTime(o.decided_at)}<div class="cell-sub mono">${esc(o.code || "")}</div>
+            ${o.cancelled_at ? `<div>${orderStatusBadge(o.status, true)}</div>` : ""}
+            ${twins(o).length ? `<div><span class="badge danger" title="Mirip ${esc(twins(o).map((x) => x.code).join(", "))}">Mirip ${esc(twins(o).map((x) => shortCode(x.code)).join(", "))}</span></div>` : ""}</td>
           <td><div class="cell-main">${esc(o.name || "—")}</div><div class="cell-sub">${esc(o.email)}</div></td>
           <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
           <td class="num nowrap">${status === "approved" ? money(o.currency, o.agreed_price) : `<span class="faint">${money(o.currency, o.list_price)}</span>`}</td>
           <td>${(o.proof_paths || []).length ? `<div class="proofs inline">${proofTiles(o.proof_paths, urls, true)}</div>`
             : needsProof(o) ? `<span class="badge warn">Belum ada</span>${proofAsk(o, true)}` : `<span class="faint">—</span>`}</td>
           <td>${status === "rejected" ? esc(o.reject_reason || "") : esc(o.decided_by_name || "—")}</td>
-          <td class="right">${status === "rejected" ? `<button class="btn sm" data-reopen="${o.id}">Buka lagi</button>` : ""}</td></tr>`).join("")}
+          <td class="right">${status === "rejected" ? `<button class="btn sm" data-reopen="${o.id}">Buka lagi</button>`
+            : `<button class="btn sm ghost" data-cancel-order="${o.id}">Batalkan</button>`}</td></tr>`).join("")}
         </tbody></table>` : empty(status === "rejected" ? "Belum ada order yang ditolak" : "Belum ada order yang disetujui")}</div>
         <p class="faint">Menampilkan 200 order terakhir.</p>`;
   };
@@ -661,13 +745,13 @@
     input.click();
   }
 
-  function orderCard(o, urls) {
+  function orderCard(o, urls, dupes) {
     const blocked = String(o.note || "").startsWith("PELANGGAN DIBLOKIR");
     const free = Number(o.list_price) === 0;
     const proofs = proofTiles(o.proof_paths, urls);
-    return `<div class="card order" data-order="${o.id}">
+    return `<div class="card order${dupes ? " is-dupe" : ""}" data-order="${o.id}">
       <div class="body">
-        <div class="top"><span class="badge mono">${esc(o.code || "#" + o.id)}</span>${typeBadge(o.order_type)}<span class="faint">${ago(o.submitted_at)}</span></div>
+        <div class="top"><span class="badge mono">${esc(o.code || "#" + o.id)}</span>${typeBadge(o.order_type)}${dupes ? `<span class="badge danger">Kemungkinan dobel</span>` : ""}<span class="faint">${ago(o.submitted_at)}</span></div>
         <div class="who">${esc(o.name || o.email)}</div>
         <dl>
           <dt>Email</dt><dd>${esc(o.email)}</dd>
@@ -679,6 +763,7 @@
         </dl>
         ${proofs ? `<div class="proofs">${proofs}</div>` : free ? ""
           : `<div class="note warn mt">Belum ada bukti bayar.${o.proof_requested_at ? ` Sudah ditagih ${ago(o.proof_requested_at)}.` : " Tagih lewat WhatsApp, lalu lampirkan gambar yang dikirim member."}</div>${proofAsk(o, true)}`}
+        ${dupes ? dupeBox(o, dupes, urls) : ""}
       </div>
       <div class="decide">
         <div class="price-line"><span class="muted">Harga daftar</span><span class="v">${money(o.currency, o.list_price)}</span></div>
@@ -720,13 +805,22 @@
     const fee = parseMoney(o.currency, card.querySelector("[name=fee]")?.value) || 0;
     if (fee < 0 || (price > 0 && fee >= price)) return toast("Potongan biaya harus lebih kecil dari harga yang dibayar.", true);
     const accName = accSel ? accSel.selectedOptions[0].textContent : (S.finAccounts || []).find((a) => a.currency === o.currency && a.is_default)?.name;
-    const ok = await confirmBox("Setujui order?",
-      `<b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>` +
-      (price > 0 ? `<br><span class="muted">Masuk ke ${esc(accName || "akun bawaan")}${paidDate ? `, ${fmtDay(paidDate)}` : ""}${fee ? `. Potongan ${money(o.currency, fee)}, bersih <b>${money(o.currency, price - fee)}</b>` : ""}.</span>` : "") +
-      (noProof ? `</p><div class="note warn">Order ini <b>belum ada bukti bayar</b>. Setujui hanya bila uangnya sudah kamu cek masuk ke rekening/PayPal.</div><p>` : ""), "Setujui");
-    if (!ok) return;
+    const dupes = (S.orderDupes || {})[id] || [];
+    const r = await modal({
+      title: "Setujui order?",
+      body: `<p><b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>` +
+        (price > 0 ? `<br><span class="muted">Masuk ke ${esc(accName || "akun bawaan")}${paidDate ? `, ${fmtDay(paidDate)}` : ""}${fee ? `. Potongan ${money(o.currency, fee)}, bersih <b>${money(o.currency, price - fee)}</b>` : ""}.</span>` : "") + `</p>` +
+        (noProof ? `<div class="note warn mb">Order ini <b>belum ada bukti bayar</b>. Setujui hanya bila uangnya sudah kamu cek masuk ke rekening/PayPal.</div>` : "") +
+        (dupes.length ? `<div class="note danger mb"><b>Kemungkinan order dobel.</b> Mirip ${dupes.map((x) => `<b>${esc(x.code || "#" + x.id)}</b> (${esc(ORDER_STATUS[x.status]?.[0] || x.status)})`).join(", ")}.
+            Bila disetujui, masa aktifnya ikut menyambung dan pemasukannya ikut terhitung.</div>
+          <label class="choice"><input type="checkbox" name="dupe_ok" value="1"><span>Sudah saya bandingkan bukti bayarnya. <b>Ini pembayaran yang berbeda.</b></span></label>` : ""),
+      buttons: [{ label: "Batal", value: null }, { label: "Setujui", value: true, cls: "primary", submit: true,
+        validate: (d) => (dupes.length && !d.dupe_ok ? "Centang dulu bahwa bukti bayarnya sudah dibandingkan, atau tolak sebagai order dobel." : "") }],
+    });
+    if (!r) return;
     const res = await busy(btn, () => db.rpc("approve_order_fin", {
       p_order: id, p_price: price, p_paid_date: price > 0 ? paidDate : null, p_account: accSel ? Number(accSel.value) : null, p_fee: fee || null,
+      p_dupe_checked: dupes.length > 0,
     }));
     if (!res) return;
     changed();
@@ -885,7 +979,9 @@
           <td class="nowrap">${fmtDate(o.submitted_at)}<div class="cell-sub mono">${esc(o.code || "")}</div></td>
           <td>${esc(o.product_name)}<div>${typeBadge(o.order_type)}</div></td>
           <td class="num nowrap">${o.status === "approved" ? money(o.currency, o.agreed_price) : money(o.currency, o.list_price)}</td>
-          <td>${o.status === "approved" ? `<span class="badge ok">Disetujui</span>` : o.status === "rejected" ? `<span class="badge danger">Ditolak</span>` : `<span class="badge warn">Menunggu</span>`}</td></tr>`).join("")}</tbody></table></div>` : ""}
+          <td>${orderStatusBadge(o.status, !!o.cancelled_at)}${o.status === "rejected" && o.reject_reason ? `<div class="cell-sub">${esc(o.reject_reason)}</div>` : ""}</td>
+          <td class="right">${o.status === "approved" ? `<button class="btn ghost sm" data-cancel-order="${o.id}">Batalkan</button>` : ""}</td></tr>`).join("")}</tbody></table>
+          ${d.orders.some((o) => o.status === "approved") ? `<p class="help">Order dobel atau salah setujui? Klik <b>Batalkan</b>: aksesnya dicabut dan pemasukannya dicoret sekaligus.</p>` : ""}</div>` : ""}
 
         ${(d.reminders || []).length ? `<div class="card pad"><h3>Pengingat terkirim</h3><table class="list"><tbody>${d.reminders.map((r) => `<tr>
           <td class="nowrap">${fmtDateTime(r.sent_at)}</td><td>${r.days_before ? `${r.days_before} hari sebelum habis` : "Saat habis"}</td>
@@ -919,9 +1015,13 @@
       const accs = per.order_id && left > 0
         ? (await db.get("fin_accounts", `select=id,name,is_default&active=is.true&currency=eq.${per.currency}&order=sort,id`).catch(() => [])) : [];
       const canRefund = accs.length > 0;
+      const fromOrder = per.order_id && per.order_status === "approved";
       const r = await modal({
         title: "Cabut periode ini?",
-        body: `<p class="muted">Akses dari periode ini berhenti saat itu juga. Gunakan untuk refund atau anggota tim yang keluar.</p>
+        body: `${fromOrder ? `<div class="note warn mb">Periode ini dari order <b>${esc(per.order_code || "#" + per.order_id)}</b>.
+            Kalau ordernya <b>dobel atau salah setujui</b>, pakai <b>Batalkan order</b> saja: akses dicabut dan pemasukannya dicoret sekaligus.
+            Mencabut di sini hanya menghentikan akses; uangnya tetap terhitung di Keuangan.</div>` : ""}
+          <p class="muted">Akses dari periode ini berhenti saat itu juga. Gunakan untuk refund atau anggota tim yang keluar.</p>
           <label class="field"><span>Alasan</span><input type="text" name="reason" placeholder="Contoh: refund, keluar dari tim"></label>
           ${canRefund ? `<label class="choice"><input type="checkbox" name="refund" value="1"><span><b>Catat refund ke Keuangan</b><br>
               <span class="muted">Dibayar ${money(per.currency, per.paid)}${Number(per.refunded) ? `, sudah direfund ${money(per.currency, per.refunded)}` : ""}.</span></span></label>
@@ -933,13 +1033,15 @@
                 : `<input type="hidden" name="refund_account" value="${accs[0].id}">`}
             </div>` : ""}`,
         onOpen: (f) => { const c = f.querySelector("[name=refund]"); if (c) c.onchange = () => { f.querySelector(".refund-fields").hidden = !c.checked; }; },
-        buttons: [{ label: "Batal", value: null }, { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (x) => {
+        buttons: [{ label: "Batal", value: null }, ...(fromOrder ? [{ label: "Batalkan order", value: "cancel" }] : []),
+          { label: "Cabut", value: true, cls: "danger solid", submit: true, validate: (x) => {
           if (!x.reason.trim()) return "Tulis alasannya.";
           if (x.refund) { const v = parseMoney(per.currency, x.refund_amount); if (!v || v <= 0 || v > left) return `Jumlah refund antara 0 dan ${money(per.currency, left)}.`; }
           return "";
         } }],
       });
       if (!r) return;
+      if (r.value === "cancel") return cancelOrder(per.order_id, b);
       if (await busy(b, () => db.rpc("revoke_entitlement", { p_id: Number(b.dataset.revoke), p_reason: r.data.reason.trim() }).then(() => true))) {
         let msg = "Periode dicabut.";
         if (r.data.refund) {
@@ -1130,6 +1232,7 @@
   // ── Aktivitas ───────────────────────────────────────────
   const ACTION = {
     "order.masuk": "Order baru masuk", "order.setujui": "Menyetujui order", "order.tolak": "Menolak order", "order.buka": "Membuka lagi order",
+    "order.batalkan": "Membatalkan order", "order.dobel-dicek": "Menyetujui order mirip (sudah dicek)", "akses.pulihkan": "Memulihkan akses",
     "pelanggan.blokir": "Memblokir member", "pelanggan.buka-blokir": "Membuka blokir", "pelanggan.ubah": "Mengubah data member",
     "akses.cabut": "Mencabut akses", "akses.beri": "Menambah masa aktif", "produk.simpan": "Mengubah produk", "pengaturan.ubah": "Mengubah pengaturan",
     "akun.kirim-email": "Mengirim data login (Email)", "akun.kirim-whatsapp": "Mengirim data login (WhatsApp)", "akun.buat": "Membuat akun",
@@ -1146,7 +1249,7 @@
     const detail = (r) => {
       const d = r.detail || {};
       return [d.produk && productName(d.produk), d.harga, d.jumlah, d.akun, d.tanggal && fmtDay(d.tanggal), d.keterangan, d.selisih && `selisih ${d.selisih}`,
-        d.kurs && `kurs ${Number(d.kurs).toLocaleString("id-ID")}`, d.alasan, d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
+        d.kurs && `kurs ${Number(d.kurs).toLocaleString("id-ID")}`, d.alasan, d.mirip && `mirip ${[].concat(d.mirip).join(", ")}`, d.dimajukan ? `${d.dimajukan} periode dimajukan` : "", d.jenis && (ORDER_TYPE[d.jenis]?.[0] || d.jenis), d.bulan !== undefined && d.bulan !== null ? `${d.bulan} bulan` : ""]
         .filter(Boolean).map(esc).join(" · ");
     };
     page().innerHTML = head("Aktivitas", "Catatan semua perubahan: siapa, kapan, dan apa. Tidak bisa diubah atau dihapus.") + `
@@ -1262,7 +1365,9 @@
         <li>Bukti langsung muncul di kartu order dan order hilang dari daftar Tanpa bukti.</li></ol>`)}
       ${q("Menghapus member", `<p>Buka member tersebut, gulir ke bawah, klik <b>Hapus member ini</b>, lalu ketik email member untuk konfirmasi. Semua akses, akun login launcher, order, bukti bayar, dan riwayatnya terhapus permanen dan tidak bisa dikembalikan. Untuk pelanggaran yang mungkin perlu dibuka lagi, pakai <b>Blokir</b> saja.</p>`)}
       ${q("Salah menolak order",`<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
-      ${q("Salah menyetujui order atau ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periode yang salah dan tulis alasannya. Bila uang dikembalikan, centang <b>Catat refund ke Keuangan</b> dan isi jumlahnya. Pemasukan aslinya tetap di bulan asalnya; refund tercatat di bulan uang dikembalikan.</p>`)}
+      ${q("Ada tanda Kemungkinan dobel di kartu order", `<p>Orang yang sama (email, nomor WA, atau nama sama) sudah mengirim order lain untuk produk ini dalam 7 hari. Klik bukti bayar kedua order dan bandingkan. Bila gambarnya atau transaksinya sama, klik <b>Tolak: dobel dari …</b>. Bila memang dua pembayaran berbeda, klik <b>Setujui</b> lalu centang <b>Sudah saya bandingkan bukti bayarnya</b>.</p>`)}
+      ${q("Salah menyetujui order atau order dobel telanjur disetujui", `<p>Buka <b>Order → Disetujui</b> atau bagian <b>Order</b> di detail member, lalu klik <b>Batalkan</b> pada order yang tidak dibayar. Akses dari order itu dicabut, pemasukannya dicoret di Keuangan, dan periode sesudahnya dimajukan sehingga tanggal berakhir member kembali benar. Order pindah ke <b>Ditolak</b> dengan tanda Dibatalkan dan bisa dibuka lagi.</p>`)}
+      ${q("Ada refund", `<p>Buka member tersebut, di bagian <b>Langganan</b> klik <b>Cabut</b> pada periodenya dan tulis alasannya. Centang <b>Catat refund ke Keuangan</b> dan isi jumlahnya. Pemasukan aslinya tetap di bulan asalnya; refund tercatat di bulan uang dikembalikan.</p>`)}
       ${q("Member lupa password atau tidak menerima email", `<p>Buka member tersebut, klik <b>Kirim ulang lewat Email</b> atau <b>Kirim ulang lewat WhatsApp</b>. Password baru dibuat otomatis. Bila email tidak masuk, minta member memeriksa folder Spam, atau kirim lewat WhatsApp.</p>`)}
       ${q("Member bilang tidak bisa masuk ke launcher", `<p>Buka member tersebut dan lihat <b>Riwayat login</b>:</p><ul>
         <li><b>Dipakai di PC lain</b>: normal. Satu akun hanya aktif di satu PC. Minta member login lagi dengan password.</li>
@@ -1328,6 +1433,10 @@
     if (ap) { approveOrder(Number(ap.dataset.approve), ap); return; }
     const rj = t.closest("[data-reject]");
     if (rj) { rejectOrder(Number(rj.dataset.reject), rj); return; }
+    const rd = t.closest("[data-reject-dupe]");
+    if (rd) { rejectDupe(Number(rd.dataset.rejectDupe), rd.dataset.of, rd); return; }
+    const co = t.closest("[data-cancel-order]");
+    if (co) { e.stopPropagation(); cancelOrder(Number(co.dataset.cancelOrder), co); return; }
     const ro = t.closest("[data-reopen]");
     if (ro) { e.stopPropagation(); busy(ro, () => db.rpc("reopen_order", { p_order: Number(ro.dataset.reopen) })).then(() => { toast("Order dikembalikan ke Menunggu."); changed(); rerender(); }); return; }
     const mem = t.closest("[data-member]");

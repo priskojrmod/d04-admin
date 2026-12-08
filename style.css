@@ -309,6 +309,19 @@ button.proof { padding: 0; font: inherit; font-size: 12px; font-weight: 600; col
 .proofs.inline { margin-top: 0; gap: 6px; }
 .proof-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .danger-zone { border-color: var(--danger-line); }
+
+/* Order mirip (kemungkinan dobel) */
+.order.is-dupe { box-shadow: inset 4px 0 0 var(--danger); }
+.dupe { margin-top: 14px; border: 1px solid var(--danger-line); background: var(--danger-soft); border-radius: 12px; padding: 12px 14px; }
+.dupe-head { display: flex; gap: 10px; align-items: flex-start; color: var(--danger-ink); font-size: 14px; line-height: 1.45; }
+.dupe-head .ic, .note.flex > .ic { flex: none; width: 20px; height: 20px; margin-top: 1px; }
+.note.flex { flex-wrap: nowrap; align-items: flex-start; }
+.dupe-row { display: flex; gap: 10px 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--danger-line); }
+.dupe-info { flex: 1 1 200px; min-width: 0; font-size: 14px; }
+.dupe-info .cell-sub { color: var(--danger-ink); opacity: .85; }
+.dupe .btn.danger { background: var(--card); }
+ul.tight { margin: 6px 0 0; padding-left: 18px; }
+ul.tight li + li { margin-top: 3px; }
 .modal iframe.pdf { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; display: block; }
 .price-line { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
 .price-line .v { font-size: 20px; font-weight: 700; }
