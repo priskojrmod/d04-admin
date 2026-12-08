@@ -858,44 +858,178 @@
   }
 
   // ── Member ──────────────────────────────────────────────
+  const DAY_MS = 86_400_000;
+  const daysSince = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / DAY_MS) : null);
+  const lastSeen = (m) => m.last_seen_at || m.last_login_at;
+  const IDLE_DAYS = 14;
+  const MANY_PC = 3;
+  // Filter status. Yang bertanda `true` selalu tampil walau 0; sisanya hanya tampil bila ada isinya.
   const MEMBER_FILTERS = [
-    ["semua", "Semua", () => true],
-    ["aktif", "Aktif", (m) => m.status === "aktif" || m.status === "segera"],
-    ["segera", "Segera habis", (m) => m.status === "segera"],
-    ["habis", "Habis", (m) => m.status === "habis"],
+    ["semua", "Semua", () => true, true],
+    ["aktif", "Aktif", (m) => m.status === "aktif" || m.status === "segera", true],
+    ["segera", "Segera habis", (m) => m.status === "segera", true],
+    ["habis", "Habis", (m) => m.status === "habis", true],
+    ["jarang", "Jarang main", (m) => m.has_access && !m.banned && !m.is_team && !!m.last_seen_at && daysSince(m.last_seen_at) >= IDLE_DAYS],
+    ["belum-login", "Belum pernah login", (m) => m.has_access && !m.banned && !!m.account_sent_at && !lastSeen(m)],
     ["belum-kirim", "Belum kirim akun", (m) => m.has_access && !m.banned && !m.account_sent_at],
+    ["banyak-pc", "Banyak PC", (m) => Number(m.devices_30d) > MANY_PC],
     ["toolkit", "Toolkit", (m) => m.toolkits?.length > 0],
     ["tim", "Tim", (m) => m.is_team],
     ["blokir", "Diblokir", (m) => m.banned],
   ];
+  const REGIONS = [
+    ["semua", "Semua", () => true],
+    ["nasional", "Nasional", (m) => m.region === "nasional"],
+    ["internasional", "Internasional", (m) => m.region === "internasional"],
+    ["lainnya", "Lainnya", (m) => !m.region],
+  ];
+  const regionBadge = (r) => (r === "nasional" ? `<span class="badge rg nas">Nasional</span>` : r === "internasional" ? `<span class="badge rg int">Internasional</span>` : "");
+  const MEMBER_SORT = {
+    nama: (m) => (m.name || m.email || "").toLowerCase(),
+    sampai: (m) => (m.status === "tanpa-batas" ? "9999-12-31" : m.last_day || ""),
+    login: (m) => lastSeen(m) || "",
+    aktif: (m) => Number(m.active_days_30d || 0) * 10000 + Number(m.logins_30d || 0),
+  };
+  // Pilihan urutan untuk HP (judul kolom tabel tidak tampil di HP).
+  const SORT_CHOICES = [["nama:1", "Urutkan: Nama A-Z"], ["aktif:-1", "Urutkan: Paling aktif"], ["login:-1", "Urutkan: Login terbaru"],
+    ["login:1", "Urutkan: Paling lama tidak login"], ["sampai:1", "Urutkan: Paling cepat habis"]];
   let memberQuery = "";
+  let memberRegion = "semua";
+  let memberSort = { key: "nama", dir: 1 };
+
+  const memberViews = (active) => `<div class="view-switch seg">
+      <button type="button" class="${active === "daftar" ? "on" : ""}" data-go="member/semua">${ic("users")}Daftar member</button>
+      <button type="button" class="${active === "juara" ? "on" : ""}" data-go="member/juara">${ic("star")}Juara teraktif</button></div>`;
 
   pages.member = async (filter = "semua") => {
+    if (filter === "juara") return memberChampions();
     const list = await loadMembers(true);
     const f = MEMBER_FILTERS.find((x) => x[0] === filter) || MEMBER_FILTERS[0];
-    page().innerHTML = head("Member", "Semua pembeli Exclusive Member, toolkit, dan tim. Klik nama untuk melihat detail.") + `
-      <div class="toolbar"><div class="search">${ic("search")}<input type="text" id="member-search" inputmode="search" enterkeyhint="search" placeholder="Cari nama, email, atau nomor WA" value="${esc(memberQuery)}"></div></div>
-      <div class="tabs">${MEMBER_FILTERS.map(([k, l, fn]) => `<button class="tab${k === f[0] ? " active" : ""}" data-go="member/${k}">${l}<span class="n">${list.filter(fn).length}</span></button>`).join("")}</div>
+    const reg = REGIONS.find((x) => x[0] === memberRegion) || REGIONS[0];
+    const inRegion = list.filter(reg[2]);
+    const paying = list.filter((m) => !m.is_team);
+    const active = paying.filter((m) => m.status === "aktif" || m.status === "segera");
+    const count = (key) => paying.filter(MEMBER_FILTERS.find((x) => x[0] === key)[2]).length;
+    const nIdle = count("jarang"), nNever = count("belum-login");
+    const stat = (go, label, value, hint, alert) =>
+      `<div class="card stat link${alert ? " alert" : ""}" data-go="member/${go}"><div class="label">${label}</div><div class="value">${value}</div><div class="hint">${hint}</div></div>`;
+
+    page().innerHTML = head("Member", "Semua pembeli Exclusive Member, toolkit, dan tim. Klik nama untuk melihat detail.",
+      `<button class="btn" id="member-csv">${ic("download")}Unduh</button>`) + memberViews("daftar") + `
+      <div class="grid stats">
+        ${stat("aktif", "Member aktif", active.length, `Nasional ${active.filter((m) => m.region === "nasional").length} · Internasional ${active.filter((m) => m.region === "internasional").length}`)}
+        ${stat("segera", "Segera habis", count("segera"), "berakhir dalam 30 hari", false)}
+        ${stat("jarang", "Jarang main", nIdle, `tidak login ${IDLE_DAYS} hari atau lebih`, nIdle > 0)}
+        ${stat("belum-login", "Belum pernah login", nNever, "akun sudah dikirim", nNever > 0)}
+      </div>
+      <div class="toolbar">
+        <div class="search">${ic("search")}<input type="text" id="member-search" inputmode="search" enterkeyhint="search" placeholder="Cari nama, email, atau nomor WA" value="${esc(memberQuery)}"></div>
+        <div class="seg region" role="group" aria-label="Wilayah">${REGIONS.filter(([k, , fn]) => k !== "lainnya" || list.some(fn)).map(([k, l, fn]) =>
+          `<button type="button" class="${k === reg[0] ? "on" : ""}" data-region="${k}">${l}<span class="n">${list.filter(fn).length}</span></button>`).join("")}</div>
+        <select id="member-sort" class="sort-pick" aria-label="Urutkan">${SORT_CHOICES.map(([v, l]) => `<option value="${v}"${v === `${memberSort.key}:${memberSort.dir}` ? " selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <div class="tabs">${MEMBER_FILTERS.map(([k, l, fn, always]) => { const n = inRegion.filter(fn).length;
+        return always || n || k === f[0] ? `<button class="tab${k === f[0] ? " active" : ""}" data-go="member/${k}">${l}<span class="n">${n}</span></button>` : ""; }).join("")}</div>
+      ${f[0] === "jarang" ? `<div class="note mb">Masih punya akses tapi tidak membuka launcher ${IDLE_DAYS} hari atau lebih. Sapa lewat WhatsApp, tanyakan apakah ada kendala.</div>` : ""}
+      ${f[0] === "belum-login" ? `<div class="note mb">Data login sudah dikirim, tapi belum pernah berhasil masuk ke launcher. Pastikan pesannya sampai dan cara masuknya dipahami.</div>` : ""}
+      ${f[0] === "banyak-pc" ? `<div class="note warn mb">Berhasil masuk dari lebih dari ${MANY_PC} PC berbeda dalam 30 hari. Mungkin akunnya dipinjamkan atau dijual. Buka detailnya untuk melihat riwayat login.</div>` : ""}
       <div class="card table-wrap" id="member-table"></div>`;
+
+    let rows = [];
     const draw = () => {
       const q = memberQuery.trim().toLowerCase(), digits = q.replace(/\D/g, "");
-      const rows = list.filter(f[2]).filter((m) => !q || (m.name || "").toLowerCase().includes(q) || m.email.includes(q)
-        || (digits.length >= 4 && waNumber(m.whatsapp).includes(waNumber(digits) || digits)));
+      const key = MEMBER_SORT[memberSort.key] || MEMBER_SORT.nama;
+      rows = inRegion.filter(f[2]).filter((m) => !q || (m.name || "").toLowerCase().includes(q) || m.email.includes(q)
+        || (digits.length >= 4 && waNumber(m.whatsapp).includes(waNumber(digits) || digits)))
+        .sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * memberSort.dir; });
       const shown = rows.slice(0, 300);
-      $("#member-table").innerHTML = rows.length ? `<table class="list"><thead><tr><th>Nama</th><th>Status</th><th>Berlaku sampai</th><th>Akun login</th><th>Login terakhir</th></tr></thead><tbody>
-        ${shown.map((m) => `<tr class="click" data-member="${m.id}">
-          <td><div class="cell-main">${esc(m.name || "—")}${m.is_team ? ` <span class="badge info">Tim</span>` : ""}</div><div class="cell-sub">${esc(m.email)}</div></td>
+      const th = (k, label, cls = "") => `<th class="sortable${cls}${memberSort.key === k ? ` sorted ${memberSort.dir > 0 ? "asc" : "desc"}` : ""}" data-sort="${k}">${label}</th>`;
+      $("#member-table").innerHTML = rows.length ? `<table class="list members"><thead><tr>${th("nama", "Nama")}<th>Status</th>${th("sampai", "Berlaku sampai")}<th>Akun login</th>${th("login", "Login terakhir")}${th("aktif", "Hari aktif (30 hari)")}</tr></thead><tbody>
+        ${shown.map((m) => { const d = Number(m.active_days_30d || 0), seen = lastSeen(m), idle = seen && daysSince(seen) >= IDLE_DAYS && m.has_access;
+          return `<tr class="click" data-member="${m.id}">
+          <td><div class="cell-main">${esc(m.name || "—")}${m.is_team ? ` <span class="badge info">Tim</span>` : ""} ${regionBadge(m.region)}</div><div class="cell-sub">${esc(m.email)}</div></td>
           <td>${statusBadge(m)}${m.toolkits?.length && m.status !== "tanpa-member" ? `<div class="cell-sub">+ ${m.toolkits.length} toolkit</div>` : ""}</td>
           <td class="nowrap">${m.last_day ? fmtDay(m.last_day) : m.status === "tanpa-batas" ? "Tanpa batas" : "—"}<div class="cell-sub">${daysText(m.days_left)}</div></td>
           <td>${accountBadge(m)}</td>
-          <td class="nowrap cell-sub">${m.last_login_at ? ago(m.last_login_at) : "Belum pernah"}</td></tr>`).join("")}
+          <td class="nowrap"><span class="${idle ? "warn-text" : "cell-sub"}">${seen ? ago(seen) : "Belum pernah"}</span>
+            ${Number(m.devices_30d) > MANY_PC ? `<div><span class="badge warn">${m.devices_30d} PC</span></div>` : ""}</td>
+          <td class="nowrap"><div class="meter" title="${d} dari 30 hari, ${m.logins_30d || 0} login"><span style="width:${Math.round(Math.min(d, 30) / 30 * 100)}%"></span></div>
+            <div class="cell-sub">${d ? `${d} hari · ${m.logins_30d} login` : "—"}</div></td></tr>`; }).join("")}
         </tbody></table>${rows.length > shown.length ? `<p class="faint" style="padding:10px 14px">Menampilkan 300 dari ${rows.length}. Pakai kolom cari untuk mempersempit.</p>` : ""}`
-        : empty(q ? "Tidak ada yang cocok" : "Belum ada data", q ? "Coba kata kunci lain." : "");
+        : empty(q ? "Tidak ada yang cocok" : "Tidak ada member di sini", q ? "Coba kata kunci lain." : reg[0] !== "semua" ? "Coba pilih wilayah Semua." : "");
+      $$("#member-table th[data-sort]").forEach((h) => h.onclick = () => {
+        const k = h.dataset.sort;
+        memberSort = memberSort.key === k ? { key: k, dir: -memberSort.dir } : { key: k, dir: k === "nama" ? 1 : -1 };
+        draw();
+      });
     };
     draw();
     $("#member-search").addEventListener("input", debounce((e) => { memberQuery = e.target.value; draw(); }, 120));
+    $$("[data-region]").forEach((b) => b.onclick = () => { memberRegion = b.dataset.region; rerender(true); });
+    $("#member-sort").onchange = (e) => { const [k, d] = e.target.value.split(":"); memberSort = { key: k, dir: Number(d) }; draw(); };
+    $("#member-csv").onclick = () => downloadMembers(rows, `${f[0]}${reg[0] !== "semua" ? "-" + reg[0] : ""}`);
     if (canHover) $("#member-search").focus();
   };
+
+  // Daftar member (sesuai filter yang tampil) sebagai CSV untuk Excel: pemisah titik koma, UTF-8 dengan BOM.
+  function downloadMembers(rows, tag) {
+    const cell = (v) => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = ["Nama", "Email", "WhatsApp", "Wilayah", "Status", "Berlaku sampai", "Sisa hari", "Akun login", "Login terakhir",
+      "Hari aktif 30 hari", "Login 30 hari", "PC 30 hari", "Toolkit", "Tim", "Catatan"];
+    // Nomor WA ditulis sebagai teks (="0812…") supaya Excel tidak membuang angka 0 di depan.
+    const body = rows.map((m) => [m.name, m.email, m.whatsapp ? `="${String(m.whatsapp).replace(/"/g, "")}"` : "",m.region === "nasional" ? "Nasional" : m.region === "internasional" ? "Internasional" : "",
+      (MEMBER_STATUS[m.status] || [m.status])[0], m.status === "tanpa-batas" ? "Tanpa batas" : m.last_day || "", m.days_left ?? "",
+      m.account_sent_at ? `Terkirim via ${m.account_sent_via === "email" ? "Email" : "WhatsApp"}` : m.has_account ? "Ada, belum dikirim" : "Belum ada",
+      lastSeen(m) ? fmtDateTime(lastSeen(m)) : "", m.active_days_30d ?? 0, m.logins_30d ?? 0, m.devices_30d ?? 0,
+      (m.toolkits || []).join(", "), m.is_team ? "Ya" : "", m.note]);
+    const text = "\ufeff" + [head, ...body].map((r) => r.map(cell).join(";")).join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+    a.download = `member-${tag}-${todayWib()}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+    toast(`${rows.length} member diunduh.`);
+  }
+
+  // ── Juara member teraktif ───────────────────────────────
+  const CHAMP_PERIODS = [["month", "Bulan ini"], ["30d", "30 hari"], ["all", "Sepanjang waktu"]];
+  let champPeriod = "month";
+  let champRegion = "semua";
+  const champPeriodText = (p) => (p === "month" ? `bulan ${BULAN_PANJANG[Number(todayWib().slice(5, 7)) - 1]} ${todayWib().slice(0, 4)}` : p === "30d" ? "30 hari terakhir" : "sepanjang waktu");
+
+  async function memberChampions() {
+    const d = await db.rpc("member_leaderboard", { p_period: champPeriod, p_region: champRegion === "semua" ? null : champRegion, p_limit: 10 });
+    const rank = d.ranking || [];
+    const top = rank.slice(0, 3), rest = rank.slice(3);
+    const MEDAL = ["gold", "silver", "bronze"];
+    const waText = (r) => `Halo ${r.name || ""}! Selamat, kamu jadi Juara ${r.rank} member paling aktif Dzerofour ${champPeriodText(champPeriod)} dengan ${r.days} hari aktif. Terima kasih sudah setia memakai Dzerofour Patch!`;
+    const podium = (r, i) => `<div class="podium-card ${MEDAL[i]} click" data-member="${r.id}">
+        <div class="medal">${r.rank}</div>
+        <div class="p-name">${esc(r.name || r.email)}</div>
+        <div class="p-meta">${regionBadge(r.region)}</div>
+        <div class="p-days"><b>${r.days}</b> hari aktif</div>
+        <div class="cell-sub">${r.logins} login · terakhir ${ago(r.last_at)}</div>
+        ${r.whatsapp ? `<button type="button" class="btn wa sm" data-congrats="${r.rank}">Ucapkan selamat</button>` : ""}
+      </div>`;
+    page().innerHTML = head("Member", "Member yang paling rajin membuka Dzerofour Launcher.") + memberViews("juara") + `
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Periode">${CHAMP_PERIODS.map(([k, l]) => `<button type="button" class="${k === champPeriod ? "on" : ""}" data-champ-period="${k}">${l}</button>`).join("")}</div>
+        <div class="seg" role="group" aria-label="Wilayah">${REGIONS.filter(([k]) => k !== "lainnya").map(([k, l]) => `<button type="button" class="${k === champRegion ? "on" : ""}" data-champ-region="${k}">${l}</button>`).join("")}</div>
+      </div>
+      ${top.length ? `<div class="podium">${top.map(podium).join("")}</div>` : `<div class="card">${empty("Belum ada yang login di periode ini", "Coba pilih periode lain.")}</div>`}
+      ${rest.length ? `<div class="card table-wrap mt"><table class="list"><thead><tr><th>Peringkat</th><th>Nama</th><th>Hari aktif</th><th>Login</th><th>Login terakhir</th></tr></thead><tbody>
+        ${rest.map((r) => `<tr class="click" data-member="${r.id}"><td class="rank-no">${r.rank}</td>
+          <td><div class="cell-main">${esc(r.name || "—")} ${regionBadge(r.region)}</div><div class="cell-sub">${esc(r.email)}</div></td>
+          <td class="nowrap"><b>${r.days}</b> hari</td><td>${r.logins}</td><td class="nowrap cell-sub">${ago(r.last_at)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${(d.excluded || []).length ? `<div class="note warn mt"><b>Tidak ikut dihitung</b> karena berhasil masuk dari lebih dari ${MANY_PC} PC dalam 30 hari (kemungkinan akunnya dipinjamkan):
+        ${d.excluded.map((x) => `<a href="#" data-member="${x.id}">${esc(x.name || x.email)}</a> (${x.devices_30d} PC)`).join(", ")}.</div>` : ""}
+      <p class="help mt">Peringkat dihitung dari <b>jumlah hari aktif</b>, yaitu hari dengan minimal satu kali berhasil masuk ke launcher. Membuka launcher berkali-kali dalam sehari tetap dihitung satu hari.
+        Bila sama, yang lebih banyak login lalu yang paling baru login di depan. Anggota tim, member diblokir, dan member tanpa akses tidak ikut. ${d.players ? `${d.players} member ikut dihitung.` : ""}</p>`;
+    $$("[data-champ-period]").forEach((b) => b.onclick = () => { champPeriod = b.dataset.champPeriod; rerender(true); });
+    $$("[data-champ-region]").forEach((b) => b.onclick = () => { champRegion = b.dataset.champRegion; rerender(true); });
+    $$("[data-congrats]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); const r = rank.find((x) => String(x.rank) === b.dataset.congrats); openWa(r.whatsapp, waText(r)); });
+    $$(".note a[data-member]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openMember(a.dataset.member); });
+  }
 
   // ── Detail member (panel samping) ───────────────────────
   // Detail member dicatat di riwayat browser, supaya tombol Kembali di HP menutup detail, bukan keluar dari panel.
@@ -1363,6 +1497,14 @@
         <li>Klik <b>Tagih bukti bayar</b>. WhatsApp terbuka dengan pesan yang sudah terisi; tekan kirim.</li>
         <li>Setelah member membalas dengan foto atau screenshot, simpan gambarnya di HP/laptop, lalu klik <b>Lampirkan bukti</b> dan pilih gambar itu.</li>
         <li>Bukti langsung muncul di kartu order dan order hilang dari daftar Tanpa bukti.</li></ol>`)}
+      ${q("Member Nasional dan Internasional", `<p>Dilihat dari mata uang pembayaran terakhir yang disetujui: Rupiah = <b>Nasional</b>, Dolar = <b>Internasional</b>. Member tanpa order berbayar (misalnya akses manual) masuk <b>Lainnya</b>. Pilih wilayah di samping kolom cari.</p>`)}
+      ${q("Jarang main dan Belum pernah login", `<ul>
+        <li><b>Jarang main</b>: masih punya akses tapi tidak membuka launcher 14 hari atau lebih. Sapa lewat WhatsApp, tanyakan apakah ada kendala.</li>
+        <li><b>Belum pernah login</b>: data login sudah dikirim tapi belum pernah berhasil masuk. Pastikan pesannya sampai; bila perlu kirim ulang.</li>
+        <li><b>Banyak PC</b>: berhasil masuk dari lebih dari 3 PC dalam 30 hari. Periksa riwayat login, mungkin akunnya dipinjamkan.</li></ul>
+        <p>Klik judul kolom tabel (di HP: pilihan <b>Urutkan</b>) untuk mengurutkan. Tombol <b>Unduh</b> menyimpan daftar yang sedang tampil sebagai file Excel (CSV).</p>`)}
+      ${q("Juara member teraktif", `<p>Buka <b>Member → Juara teraktif</b>. Peringkat dihitung dari jumlah <b>hari aktif</b> (hari dengan minimal satu kali berhasil masuk launcher); membuka berkali-kali dalam sehari tetap satu hari. Bila sama, yang lebih banyak login di depan.</p>
+        <p>Tim, member diblokir, member tanpa akses, dan akun yang masuk dari lebih dari 3 PC dalam 30 hari tidak ikut. Klik <b>Ucapkan selamat</b> untuk mengirim ucapan lewat WhatsApp.</p>`)}
       ${q("Menghapus member", `<p>Buka member tersebut, gulir ke bawah, klik <b>Hapus member ini</b>, lalu ketik email member untuk konfirmasi. Semua akses, akun login launcher, order, bukti bayar, dan riwayatnya terhapus permanen dan tidak bisa dikembalikan. Untuk pelanggaran yang mungkin perlu dibuka lagi, pakai <b>Blokir</b> saja.</p>`)}
       ${q("Salah menolak order",`<p>Buka <b>Order → Ditolak</b>, klik <b>Buka lagi</b>. Order kembali ke daftar Menunggu.</p>`)}
       ${q("Ada tanda Kemungkinan dobel di kartu order", `<p>Orang yang sama (email, nomor WA, atau nama sama) sudah mengirim order lain untuk produk ini dalam 7 hari. Klik bukti bayar kedua order dan bandingkan. Bila gambarnya atau transaksinya sama, klik <b>Tolak: dobel dari …</b>. Bila memang dua pembayaran berbeda, klik <b>Setujui</b> lalu centang <b>Sudah saya bandingkan bukti bayarnya</b>.</p>`)}
