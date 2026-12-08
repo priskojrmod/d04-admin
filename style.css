@@ -327,7 +327,20 @@ ul.tight li + li { margin-top: 3px; }
 .price-line .v { font-size: 20px; font-weight: 700; }
 .money-input { display: flex; align-items: stretch; }
 .money-input span { display: grid; place-items: center; padding: 0 11px; border: 1px solid var(--line-strong); border-right: 0; border-radius: 9px 0 0 9px; background: var(--gray-soft); font-weight: 600; font-size: 13px; }
-.money-input input { border-radius: 0 9px 9px 0; font-weight: 600; }
+.money-input input { border-radius: 0 9px 9px 0; font-weight: 600; min-width: 0; flex: 1; }
+/* Bacaan singkat di bawah kolom uang ("2,5 juta") dan peringatan angka janggal. Tinggi tetap supaya isian tidak melompat. */
+.money-hint { min-height: 18px; margin-top: 4px; font-size: 12.5px; line-height: 1.4; font-weight: 600; color: var(--muted); }
+.money-hint.warn { color: var(--warn); }
+/* Tombol 000: hanya di HP / layar sentuh, untuk Rupiah. */
+.money-input .k000 { display: none; }
+@media (max-width: 820px), (pointer: coarse) {
+  .money-input.with-k000 input { border-radius: 0; }
+  .money-input.with-k000 .k000 {
+    display: grid; place-items: center; padding: 0 14px; border: 1px solid var(--line-strong); border-left: 0; border-radius: 0 9px 9px 0;
+    background: var(--gray-soft); color: var(--text); font: inherit; font-weight: 700; font-size: 14px; letter-spacing: .5px; cursor: pointer;
+  }
+  .money-input.with-k000 .k000:active { background: var(--line-strong); }
+}
 .decide .btn { width: 100%; justify-content: center; margin-top: 8px; }
 
 /* ── Panel samping (detail) ────────────────────────────── */

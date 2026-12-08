@@ -302,6 +302,7 @@
 .close-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .close-row .field { margin: 0; flex: 1 1 200px; max-width: 260px; }
 .close-row + .help { margin-top: 6px; }
+.close-row .money-hint:empty { display: none; }
 
 table.sum { width: 100%; border-collapse: collapse; font-size: 14.5px; }
 table.sum th { text-align: right; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--faint); font-weight: 600; padding: 0 0 8px 12px; }

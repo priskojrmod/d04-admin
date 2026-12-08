@@ -8,7 +8,7 @@
   if (!D) return;
   const {
     $, $$, esc, ic, money, parseMoney, fmtDay, fmtDateTime, todayWib, addDays, BULAN, BULAN_PANJANG,
-    db, toast, modal, confirmBox, busy, head, pages, rerender, empty, S, loadDash, changed, uploadImage, signedUrl, viewProof,
+    db, toast, modal, confirmBox, moneyLooksOk, busy, head, pages, rerender, empty, S, loadDash, changed, uploadImage, signedUrl, viewProof,
   } = D;
 
   // ════════════════════════════════════════════════════════ utilitas
@@ -705,6 +705,7 @@
     $("#save-rec")?.addEventListener("click", async (ev) => {
       const stmt = parseMoney(cur, $("#stmt").value);
       if (stmt === null) return toast("Ketik saldo nyata dulu.", true);
+      if (!(await moneyLooksOk($("#stmt").closest("section") || document.body))) return;
       const res = await busy(ev.currentTarget, () => db.rpc("fin_save_reconciliation", { p_account: sel.id, p_period: p, p_statement: stmt }));
       if (res) done(num(res.difference) === 0 ? "Rekonsiliasi disimpan. Saldo cocok." : `Rekonsiliasi disimpan dengan selisih ${pm(cur, res.difference)}.`);
     });
@@ -840,7 +841,7 @@
     return `<section class="card pad" style="margin-bottom:14px"><h2>Tutup Bulan ${pLabel(p)}</h2>
       <ul class="checklist">${items.map(([ok, l, sub]) => `<li><span class="st-dot ${ok ? "ok" : "bad"}">${ok ? ic("check") : "!"}</span><span class="grow">${l}${sub ? `<small>${sub}</small>` : ""}</span></li>`).join("")}</ul>
       <div class="close-row">
-        <label class="field"><span>Kurs USD ke IDR untuk ${pLabel(p)}</span><div class="money-input"><span>Rp</span><input type="text" inputmode="decimal" id="close-rate" value="${m.rate ? esc(num(m.rate)) : ""}" placeholder="Contoh: 16250"></div></label>
+        <label class="field"><span>Kurs USD ke IDR untuk ${pLabel(p)}</span><div class="money-input"><span>Rp</span><input type="text" inputmode="decimal" data-money="rate" id="close-rate" value="${m.rate ? esc(num(m.rate)) : ""}" placeholder="Contoh: 16250"></div></label>
         <button class="btn primary" id="close-month"${ready ? "" : " disabled"}>${ic("lock")}Tutup Bulan</button>
       </div>
       <div class="help">Misalnya kurs tengah Bank Indonesia pada ${fmtDay(monthEnd(p), true)}. Dipakai untuk menjumlahkan Dolar ke total gabungan bulan ini.</div>
@@ -851,6 +852,7 @@
   async function closeMonth(p, btn) {
     const rate = parseRate($("#close-rate").value);
     if (!rate) return toast("Isi kurs USD ke IDR.", true);
+    if (!(await moneyLooksOk($("#close-rate").closest("section") || document.body))) return;
     const preview = await db.rpc("fin_month", { p_period: p, p_rate: rate });
     const t = preview.report.total;
     const ok = await confirmBox(`Tutup ${pLabel(p)}?`,
@@ -969,7 +971,7 @@
         </section>
         <section class="card pad"><h2>Kurs dan buku kas</h2>
           <form id="rate-form" class="close-row">
-            <label class="field"><span>Kurs USD ke IDR terakhir</span><div class="money-input"><span>Rp</span><input type="text" inputmode="decimal" name="rate" value="${st.fin_fx_usd_idr ? esc(num(st.fin_fx_usd_idr)) : ""}" placeholder="Contoh: 16250"></div></label>
+            <label class="field"><span>Kurs USD ke IDR terakhir</span><div class="money-input"><span>Rp</span><input type="text" inputmode="decimal" data-money="rate" name="rate" value="${st.fin_fx_usd_idr ? esc(num(st.fin_fx_usd_idr)) : ""}" placeholder="Contoh: 16250"></div></label>
             <button class="btn" type="submit">Simpan kurs</button></form>
           <div class="help">Dipakai sebagai perkiraan total gabungan bulan yang belum ditutup. Saat Tutup Bulan, kurs bulan itu diisi sendiri.</div>
           <dl class="kv mt"><dt>Buku kas dimulai</dt><dd>${fmtDay(st.fin_start_date, true)}</dd>
@@ -994,6 +996,7 @@
       e.preventDefault();
       const v = parseRate(e.target.rate.value);
       if (!v) return toast("Isi kurs dengan angka.", true);
+      if (!(await moneyLooksOk(e.target))) return;
       if (await busy(e.submitter, () => db.rpc("set_setting", { p_key: "fin_fx_usd_idr", p_value: v }).then(() => true))) done("Kurs disimpan.");
     };
     $("#acc-add")?.addEventListener("click", () => accountDialog(null));
@@ -1019,12 +1022,13 @@
       body: `<label class="field"><span>Nama akun</span><input type="text" name="name" value="${esc(a?.name || "")}" placeholder="Contoh: Rekening BCA"></label>
         <div class="row2"><label class="field"><span>Mata uang</span>${a ? `<input type="text" readonly value="${a.currency}">` : `<select name="currency"><option value="IDR">IDR (Nasional)</option><option value="USD">USD (Internasional)</option></select>`}</label>
           <label class="field"><span>Jenis</span><select name="kind">${Object.entries(ACC_KIND).map(([k, l]) => `<option value="${k}"${(a?.kind || "bank") === k ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
-        <div class="row2"><label class="field"><span>Saldo awal</span><input type="text" inputmode="decimal" name="opening_balance" value="${esc(a ? num(a.opening_balance) : 0)}"></label>
+        <div class="row2"><label class="field"><span>Saldo awal</span><div class="money-input"><span id="ob-cur">${(a?.currency || "IDR") === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="opening_balance" value="${esc(a ? num(a.opening_balance) : 0)}"></div></label>
           <label class="field"><span>Pada tanggal</span><input type="date" name="opening_date" value="${a?.opening_date || todayWib()}"></label></div>
         <div class="help" style="margin:-6px 0 12px">Saldo nyata di rekening/PayPal pada awal tanggal itu. Transaksi sebelum tanggal ini tidak mengubah saldo.</div>
         <label class="choice"><input type="checkbox" name="is_default" value="1"${a?.is_default ? " checked" : ""}><span><b>Akun bawaan</b><br><span class="muted">Order dengan mata uang ini otomatis masuk ke akun ini.</span></span></label>
         ${a ? `<label class="choice"><input type="checkbox" name="active" value="1"${a.active ? " checked" : ""}><span><b>Aktif</b><br><span class="muted">Akun tidak aktif tidak bisa dipilih untuk transaksi baru.</span></span></label>` : ""}`,
       buttons: [{ label: "Batal", value: null }, { label: "Simpan", value: true, cls: "primary", submit: true, validate: (x) => (!x.name.trim() ? "Isi nama akun." : "") }],
+      onOpen: (f) => { const s = f.querySelector("[name=currency]"); if (s) s.onchange = () => { f.querySelector("#ob-cur").textContent = prefix(s.value); }; },
     });
     if (!r) return;
     const x = r.data, cur = a?.currency || x.currency;
@@ -1050,7 +1054,7 @@
     const r = await modal({
       title: x ? `Ubah ${x.name}` : "Tambah pengeluaran rutin",
       body: `<label class="field"><span>Nama</span><input type="text" name="name" value="${esc(x?.name || "")}" placeholder="Contoh: Domain dzerofour"></label>
-        <div class="row2"><label class="field"><span>Jumlah</span><input type="text" inputmode="decimal" name="amount" value="${esc(x ? num(x.amount) : "")}"></label>
+        <div class="row2"><label class="field"><span>Jumlah</span><div class="money-input"><span id="rec-cur">${prefix(accById(x?.account_id || accs[0]?.id)?.currency)}</span><input type="text" inputmode="decimal" name="amount" value="${esc(x ? num(x.amount) : "")}"></div></label>
           <label class="field"><span>Setiap</span><select name="every"><option value="month"${x?.every === "year" ? "" : " selected"}>Bulan</option><option value="year"${x?.every === "year" ? " selected" : ""}>Tahun</option></select></label></div>
         <div class="row2"><label class="field"><span>Kategori</span><select name="category">${cats.map((c) => `<option value="${c.id}"${x?.category_id === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
           <label class="field"><span>Dibayar dari</span><select name="account">${accs.map((a) => `<option value="${a.id}"${x?.account_id === a.id ? " selected" : ""}>${esc(a.name)} (${a.currency})</option>`).join("")}</select></label></div>
@@ -1058,6 +1062,7 @@
         ${x ? `<label class="choice"><input type="checkbox" name="active" value="1"${x.active ? " checked" : ""}><span><b>Masih berjalan</b></span></label>` : ""}`,
       buttons: [{ label: "Batal", value: null }, { label: "Simpan", value: true, cls: "primary", submit: true,
         validate: (v) => !v.name.trim() ? "Isi nama." : !(parseMoney(accById(v.account)?.currency, v.amount) > 0) ? "Isi jumlah." : !v.next_due ? "Isi tanggal." : "" }],
+      onOpen: (f) => { const s = f.querySelector("[name=account]"); s.onchange = () => { f.querySelector("#rec-cur").textContent = prefix(accById(s.value)?.currency); }; },
     });
     if (!r) return;
     const v = r.data;

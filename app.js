@@ -248,9 +248,22 @@
         const b = buttons[i];
         if (b.value === null || b.value === undefined) return done(null);
         const data = Object.fromEntries(new FormData(form).entries());
+        const box = back.querySelector(".modal-error");
         if (b.validate) {
           const err = b.validate(data, form);
-          if (err) { const box = back.querySelector(".modal-error"); box.textContent = err; box.hidden = false; return; }
+          if (err) { box.className = "modal-error note danger"; box.textContent = err; box.hidden = false; return; }
+        }
+        // Angka janggal (misalnya Rp 2): klik pertama memberi peringatan, klik kedua dengan angka yang sama tetap lanjut.
+        if (b.submit) {
+          const odd = oddMoney(form), sig = odd.map(([i]) => `${i.name}=${i.value}`).join("|");
+          if (odd.length && form.dataset.oddAck !== sig) {
+            form.dataset.oddAck = sig;
+            box.className = "modal-error note warn";
+            box.innerHTML = `<b>Periksa lagi angkanya.</b> ${odd.map(([, t]) => esc(t)).join(" ")} Klik <b>${esc(b.label)}</b> sekali lagi bila sudah benar.`;
+            box.hidden = false;
+            odd[0][0].focus();
+            return;
+          }
         }
         done({ value: b.value, data, form });
       };
@@ -481,11 +494,129 @@
       t.querySelectorAll("tbody tr").forEach((tr) => Array.from(tr.children).forEach((td, i) => td.setAttribute("data-label", heads[i] || "")));
     });
   }
+  // ── Kolom uang ──────────────────────────────────────────
+  // Semua input di dalam .money-input (mata uang dibaca dari awalan "Rp"/"USD") dan input[data-money] mendapat:
+  // titik ribuan otomatis (Rupiah), bacaan singkat di bawahnya ("2,5 juta"), tombol 000 di HP, dan peringatan angka janggal.
+  // data-money="rate" untuk kurs: titik ribuan + koma desimal.
+  const MONEY_SEL = ".money-input input, input[data-money]";
+  const moneyKind = (inp) => {
+    if (inp.dataset.money) return inp.dataset.money;
+    const pre = inp.closest(".money-input")?.querySelector(":scope > span");
+    return pre && pre.textContent.trim() === "USD" ? "USD" : "IDR";
+  };
+  const groupThousands = (digits) => digits.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const splitRate = (s) => { const i = s.indexOf(","); return i < 0 ? [s, null] : [s.slice(0, i), s.slice(i + 1).replace(/\D/g, "").slice(0, 4)]; };
+  const rateValue = (s) => { const [a, d] = splitRate(String(s || "")); const n = Number(a.replace(/\D/g, "") + (d ? "." + d : "")); return a.replace(/\D/g, "") || d ? n : null; };
+  const shortIdr = (v) => {
+    const a = Math.abs(v), f = (x) => x.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+    const s = a >= 1e9 ? `${f(a / 1e9)} miliar` : a >= 1e6 ? `${f(a / 1e6)} juta` : a >= 1e3 ? `${f(a / 1e3)} ribu` : "";
+    return s && v < 0 ? "minus " + s : s;
+  };
+  // Tulis ulang isi kolom dengan titik ribuan; posisi kursor dijaga dengan menghitung angka di depannya.
+  function formatMoneyInput(inp) {
+    const kind = moneyKind(inp);
+    if (kind === "USD") return;
+    const old = inp.value, neg = /^\s*-/.test(old);
+    const [intPart, dec] = kind === "rate" ? splitRate(old) : [old, null];
+    const digits = intPart.replace(/\D/g, "");
+    const next = !digits && dec === null ? (neg ? "-" : "") : (neg ? "-" : "") + groupThousands(digits || "0") + (dec !== null ? "," + dec : "");
+    if (next === old) return;
+    const focused = document.activeElement === inp;
+    const keep = focused ? old.slice(0, inp.selectionStart ?? old.length).replace(/[^\d,]/g, "").length : 0;
+    inp.value = next;
+    if (focused) {
+      let pos = 0, seen = 0;
+      while (pos < next.length && seen < keep) { if (/[\d,]/.test(next[pos])) seen++; pos++; }
+      inp.setSelectionRange(pos, pos);
+    }
+  }
+  // Pesan bila angkanya janggal (kosong = wajar).
+  function moneyOdd(inp) {
+    const kind = moneyKind(inp), raw = inp.value.trim();
+    if (!raw || raw === "-") return "";
+    if (kind === "rate") {
+      const v = rateValue(raw);
+      return v !== null && (v < 5000 || v > 50000) ? `Kurs ${raw} tidak biasa. Kurs Dolar biasanya sekitar Rp 16.000.` : "";
+    }
+    // Harga yang dibayar dibandingkan dengan harga daftar (data-ref): kurang dari separuh atau lebih dari dua kali lipat.
+    const ref = Number(inp.dataset.ref || 0);
+    if (ref > 0 && kind !== "rate") {
+      const v = parseMoney(kind, raw);
+      if (v > 0 && (v < ref / 2 || v > ref * 2)) return `${money(kind, v)} jauh berbeda dari harga daftar ${money(kind, ref)}.`;
+    }
+    if (kind === "USD") {
+      const v = parseMoney("USD", raw);
+      if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) return `Untuk Dolar, titik atau koma dibaca sebagai sen: ${raw} terbaca USD ${v}. Tulis tanpa titik bila maksudnya ribuan.`;
+      return v > 1000 ? `USD ${v.toLocaleString("id-ID")} besar sekali untuk Dolar. Pastikan tidak tertukar dengan Rupiah.` : "";
+    }
+    const v = parseMoney("IDR", raw);
+    if (v > 0 && v < 1000) return `${money("IDR", v)} terlalu kecil. Mungkin kurang nol?`;
+    if (v > 50e6) return `${money("IDR", v)} (${shortIdr(v)}) besar sekali. Pastikan nolnya tidak kelebihan.`;
+    return "";
+  }
+  function moneyHint(inp) {
+    let hint = inp._hint;
+    if (!hint || !hint.isConnected) {
+      hint = inp._hint = document.createElement("div");
+      hint.className = "money-hint";
+      (inp.closest(".money-input") || inp).after(hint);
+    }
+    const kind = moneyKind(inp), raw = inp.value.trim(), odd = moneyOdd(inp);
+    let text = odd;
+    if (!text && raw && raw !== "-") {
+      if (kind === "USD") { const v = parseMoney("USD", raw); text = v ? `USD ${v.toLocaleString("id-ID", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 })}` : ""; }
+      else if (kind === "IDR") { const v = parseMoney("IDR", raw); text = shortIdr(raw.startsWith("-") ? -v : v); }
+    }
+    if (hint.textContent !== text) hint.textContent = text;   // hanya bila berubah, supaya MutationObserver tidak berputar
+    if (hint.classList.contains("warn") !== !!odd) hint.classList.toggle("warn", !!odd);
+  }
+  function enhanceMoney(root) {
+    root.querySelectorAll(MONEY_SEL).forEach((inp) => {
+      if (inp.readOnly || inp.type === "hidden") return;
+      if (!inp._money) {
+        inp._money = true;
+        // Nilai awal dari database memakai titik desimal (16450.5); ubah dulu ke cara tulis Indonesia.
+        if (/^\d+\.\d+$/.test(inp.value)) inp.value = moneyKind(inp) === "rate" ? inp.value.replace(".", ",") : moneyKind(inp) === "IDR" ? String(Math.round(Number(inp.value))) : inp.value;
+        const wrap = inp.closest(".money-input");
+        if (wrap) {
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "k000"; b.tabIndex = -1; b.textContent = "000"; b.setAttribute("aria-label", "Tambah tiga nol");
+          b.addEventListener("mousedown", (e) => e.preventDefault());   // keyboard HP tetap terbuka
+          b.addEventListener("click", () => {
+            if (/\d/.test(inp.value)) { inp.value = inp.value.replace(/\s+$/, "") + "000"; inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); inp.dispatchEvent(new Event("input", { bubbles: true })); }
+            else inp.focus();
+          });
+          inp.after(b);
+        }
+      }
+      const kind = moneyKind(inp);
+      if (inp._kind !== kind) {   // pertama kali, atau mata uang berganti (akun lain dipilih)
+        inp._kind = kind;
+        inp.closest(".money-input")?.classList.toggle("with-k000", kind === "IDR");
+        formatMoneyInput(inp);
+      }
+      moneyHint(inp);
+    });
+  }
+  document.addEventListener("input", (e) => {
+    const inp = e.target;
+    if (!inp._money || !inp.matches?.(MONEY_SEL)) return;
+    formatMoneyInput(inp);
+    moneyHint(inp);
+  }, true);
+  const oddMoney = (root) => Array.from(root.querySelectorAll(MONEY_SEL))
+    .filter((i) => i.offsetParent && !i.readOnly).map((i) => [i, moneyOdd(i)]).filter(([, t]) => t);
+  // Untuk tombol simpan di luar dialog: tanya dulu bila ada angka janggal.
+  async function moneyLooksOk(root) {
+    const odd = oddMoney(root);
+    return !odd.length || confirmBox("Periksa lagi angkanya", odd.map(([, t]) => esc(t)).join("<br>"), "Sudah benar, lanjutkan");
+  }
+
   let labelPending = false;
   new MutationObserver(() => {
     if (labelPending) return;
     labelPending = true;
-    requestAnimationFrame(() => { labelPending = false; labelTables(document.body); });
+    requestAnimationFrame(() => { labelPending = false; labelTables(document.body); enhanceMoney(document.body); });
   }).observe(document.body, { childList: true, subtree: true });
 
   // ── Beranda ─────────────────────────────────────────────
@@ -769,7 +900,7 @@
         <div class="price-line"><span class="muted">Harga daftar</span><span class="v">${money(o.currency, o.list_price)}</span></div>
         ${free ? `<div class="note ok mb">Gratis: member lama yang memenuhi syarat daftar ulang.</div>` : ""}
         <label class="field"><span>Harga yang dibayar</span>
-          <div class="money-input"><span>${o.currency === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="price" value="${esc(Number(o.list_price))}"></div>
+          <div class="money-input"><span>${o.currency === "USD" ? "USD" : "Rp"}</span><input type="text" inputmode="decimal" name="price" data-ref="${esc(Number(o.list_price))}" value="${esc(Number(o.list_price))}"></div>
           <div class="help">Ubah bila pembeli membayar harga lain sesuai kesepakatan.</div></label>
         ${free ? "" : orderFinFields(o)}
         ${blocked ? `<div class="note danger">Pelanggan ini diblokir. Buka blokir dulu di halaman Member bila memang ingin menyetujui.</div>`
@@ -806,10 +937,12 @@
     if (fee < 0 || (price > 0 && fee >= price)) return toast("Potongan biaya harus lebih kecil dari harga yang dibayar.", true);
     const accName = accSel ? accSel.selectedOptions[0].textContent : (S.finAccounts || []).find((a) => a.currency === o.currency && a.is_default)?.name;
     const dupes = (S.orderDupes || {})[id] || [];
+    const oddCard = oddMoney(card);
     const r = await modal({
       title: "Setujui order?",
       body: `<p><b>${esc(o.name || o.email)}</b> · ${esc(o.product_name)}<br>Harga dibayar: <b>${money(o.currency, price)}</b>` +
         (price > 0 ? `<br><span class="muted">Masuk ke ${esc(accName || "akun bawaan")}${paidDate ? `, ${fmtDay(paidDate)}` : ""}${fee ? `. Potongan ${money(o.currency, fee)}, bersih <b>${money(o.currency, price - fee)}</b>` : ""}.</span>` : "") + `</p>` +
+        (oddCard.length ? `<div class="note warn mb"><b>Periksa lagi angkanya.</b> ${oddCard.map(([, t]) => esc(t)).join(" ")}</div>` : "") +
         (noProof ? `<div class="note warn mb">Order ini <b>belum ada bukti bayar</b>. Setujui hanya bila uangnya sudah kamu cek masuk ke rekening/PayPal.</div>` : "") +
         (dupes.length ? `<div class="note danger mb"><b>Kemungkinan order dobel.</b> Mirip ${dupes.map((x) => `<b>${esc(x.code || "#" + x.id)}</b> (${esc(ORDER_STATUS[x.status]?.[0] || x.status)})`).join(", ")}.
             Bila disetujui, masa aktifnya ikut menyambung dan pemasukannya ikut terhitung.</div>
@@ -1323,10 +1456,10 @@
     const r = await modal({
       title: isNew ? "Tambah toolkit" : `Ubah ${p.name}`,
       body: `<label class="field"><span>Nama produk</span><input type="text" name="name" value="${v(p.name)}"></label>
-        <div class="row2"><label class="field"><span>Harga (Rp)</span><input type="text" inputmode="numeric" name="price_idr" value="${v(p.price_idr)}"></label>
-        <label class="field"><span>Harga (USD)</span><input type="text" inputmode="decimal" name="price_usd" value="${v(p.price_usd)}"></label></div>
-        <div class="row2"><label class="field"><span>Perpanjangan (Rp)</span><input type="text" inputmode="numeric" name="renew_idr" value="${v(p.renew_idr)}"></label>
-        <label class="field"><span>Perpanjangan (USD)</span><input type="text" inputmode="decimal" name="renew_usd" value="${v(p.renew_usd)}"></label></div>
+        <div class="row2"><label class="field"><span>Harga Nasional</span><div class="money-input"><span>Rp</span><input type="text" inputmode="numeric" name="price_idr" value="${v(p.price_idr)}"></div></label>
+        <label class="field"><span>Harga Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="price_usd" value="${v(p.price_usd)}"></div></label></div>
+        <div class="row2"><label class="field"><span>Perpanjangan Nasional</span><div class="money-input"><span>Rp</span><input type="text" inputmode="numeric" name="renew_idr" value="${v(p.renew_idr)}"></div></label>
+        <label class="field"><span>Perpanjangan Internasional</span><div class="money-input"><span>USD</span><input type="text" inputmode="decimal" name="renew_usd" value="${v(p.renew_usd)}"></div></label></div>
         <div class="help" style="margin:-6px 0 12px">Kosongkan harga perpanjangan bila produk ini tidak punya harga perpanjangan.</div>
         <label class="field"><span>Lama akses (bulan)</span><input type="text" inputmode="numeric" name="duration_months" value="${v(p.duration_months)}" placeholder="Kosong = selamanya"></label>
         <label class="choice"><input type="checkbox" name="on_sale" value="1"${p.on_sale ? " checked" : ""}><span><b>Dijual</b><br><span class="muted">Tampil sebagai pilihan di Google Form.</span></span></label>`,
@@ -1497,6 +1630,12 @@
         <li>Klik <b>Tagih bukti bayar</b>. WhatsApp terbuka dengan pesan yang sudah terisi; tekan kirim.</li>
         <li>Setelah member membalas dengan foto atau screenshot, simpan gambarnya di HP/laptop, lalu klik <b>Lampirkan bukti</b> dan pilih gambar itu.</li>
         <li>Bukti langsung muncul di kartu order dan order hilang dari daftar Tanpa bukti.</li></ol>`)}
+      ${q("Mengetik angka uang", `<ul>
+        <li><b>Rupiah</b>: ketik angkanya saja, titik ribuan muncul sendiri. Di bawah kolom tertulis bacaannya, misalnya <b>2,5 juta</b>.</li>
+        <li><b>Dolar</b>: sen pakai koma atau titik (10,50). Jangan pakai titik ribuan.</li>
+        <li><b>Kurs</b>: desimal pakai koma (16.450,25).</li>
+        <li>Di HP ada tombol <b>000</b> di ujung kolom Rupiah untuk menambah tiga nol.</li></ul>
+        <p>Angka janggal (misalnya Rp 2, atau harga dibayar jauh dari harga daftar) diberi tulisan oranye dan ditanyakan sekali sebelum disimpan. Bila memang benar, klik tombol simpan sekali lagi.</p>`)}
       ${q("Member Nasional dan Internasional", `<p>Dilihat dari mata uang pembayaran terakhir yang disetujui: Rupiah = <b>Nasional</b>, Dolar = <b>Internasional</b>. Member tanpa order berbayar (misalnya akses manual) masuk <b>Lainnya</b>. Pilih wilayah di samping kolom cari.</p>`)}
       ${q("Jarang main dan Belum pernah login", `<ul>
         <li><b>Jarang main</b>: masih punya akses tapi tidak membuka launcher 14 hari atau lebih. Sapa lewat WhatsApp, tanyakan apakah ada kendala.</li>
@@ -1540,7 +1679,7 @@
   // ════════════════════════════════════════════════════════ dipakai keuangan.js
   window.D04 = {
     $, $$, esc, ic, money, parseMoney, fmtDay, fmtDate, fmtDateTime, todayWib, addDays, ago, debounce, BULAN, BULAN_PANJANG, TZ,
-    db, toast, modal, confirmBox, busy, head, go, pages, rerender, empty, canHover, S, setting, loadDash, changed,
+    db, toast, modal, confirmBox, moneyLooksOk, busy, head, go, pages, rerender, empty, canHover, S, setting, loadDash, changed,
     uploadImage, signedUrl, viewProof, openMember, productName, typeBadge, ORDER_TYPE, ApiError,
     current: () => current, isOwner: () => S.me?.role === "owner",
   };
