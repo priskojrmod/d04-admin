@@ -57,11 +57,47 @@
     return isFinite(v) ? v : null;
   };
   const daysText = (n) => (n == null ? "" : n > 0 ? `sisa ${n} hari` : n === 0 ? "hari terakhir" : `habis ${-n} hari lalu`);
+  // Nomor diawali "+" atau "00" = internasional, dipakai apa adanya (+81…, +44…, 0044…).
+  // Tanpa "+": 08… / 8… dianggap nomor Indonesia dan diberi 62.
   const waNumber = (raw) => {
-    let d = String(raw || "").replace(/\D/g, "");
-    if (d.startsWith("0")) d = "62" + d.slice(1);
+    const s = String(raw || "").trim();
+    let d = s.replace(/\D/g, "");
+    if (s.startsWith("+")) { /* sudah ada kode negara */ }
+    else if (d.startsWith("00")) d = d.slice(2);
+    else if (d.startsWith("0")) d = "62" + d.slice(1);
     else if (d.startsWith("8")) d = "62" + d;
+    d = d.replace(/^620/, "62"); // "+62 0812…" → 62812…
     return d.length >= 9 ? d : "";
+  };
+  const WA_CC = {
+    1: "AS/Kanada", 7: "Rusia/Kazakhstan", 20: "Mesir", 27: "Afrika Selatan", 30: "Yunani", 31: "Belanda", 32: "Belgia",
+    33: "Prancis", 34: "Spanyol", 36: "Hungaria", 39: "Italia", 40: "Rumania", 41: "Swiss", 43: "Austria", 44: "Inggris",
+    45: "Denmark", 46: "Swedia", 47: "Norwegia", 48: "Polandia", 49: "Jerman", 51: "Peru", 52: "Meksiko", 54: "Argentina",
+    55: "Brasil", 56: "Chili", 57: "Kolombia", 58: "Venezuela", 60: "Malaysia", 61: "Australia", 62: "Indonesia",
+    63: "Filipina", 64: "Selandia Baru", 65: "Singapura", 66: "Thailand", 81: "Jepang", 82: "Korea Selatan", 84: "Vietnam",
+    86: "China", 90: "Turki", 91: "India", 92: "Pakistan", 93: "Afganistan", 94: "Sri Lanka", 95: "Myanmar", 98: "Iran",
+    212: "Maroko", 213: "Aljazair", 216: "Tunisia", 218: "Libya", 233: "Ghana", 234: "Nigeria", 254: "Kenya",
+    351: "Portugal", 353: "Irlandia", 358: "Finlandia", 380: "Ukraina", 420: "Ceko", 670: "Timor Leste", 673: "Brunei",
+    852: "Hong Kong", 853: "Makau", 855: "Kamboja", 856: "Laos", 880: "Bangladesh", 886: "Taiwan", 960: "Maladewa",
+    961: "Lebanon", 962: "Yordania", 964: "Irak", 965: "Kuwait", 966: "Arab Saudi", 967: "Yaman", 968: "Oman",
+    970: "Palestina", 971: "Uni Emirat Arab", 972: "Israel", 973: "Bahrain", 974: "Qatar", 977: "Nepal",
+  };
+  const waCountry = (d) => WA_CC[d.slice(0, 3)] || WA_CC[d.slice(0, 2)] || WA_CC[d.slice(0, 1)] || "";
+  // Baris pratinjau di bawah kolom nomor: admin melihat nomor akhir sebelum menekan Buka WhatsApp.
+  const bindWaHint = (input) => {
+    const hint = document.createElement("div");
+    hint.className = "help";
+    input.insertAdjacentElement("afterend", hint);
+    const draw = () => {
+      const raw = input.value.trim(), d = waNumber(raw);
+      hint.style.color = "";
+      if (!raw) { hint.textContent = "Luar negeri: wajib pakai +kode negara, contoh +44 7700 900123 atau +81 90 1234 5678."; return; }
+      if (!d) { hint.textContent = "Nomor belum lengkap."; hint.style.color = "var(--warn)"; return; }
+      const c = waCountry(d);
+      hint.textContent = `Akan dibuka: wa.me/${d}` + (c ? ` · ${c}` : " · kode negara tidak dikenal, cek lagi");
+      if (!c || d.length > 15) hint.style.color = "var(--warn)";
+    };
+    input.addEventListener("input", draw); draw();
   };
   const openWa = (number, text) => {
     const n = waNumber(number);
@@ -690,7 +726,7 @@ Thank you for helping make Dzerofour better!` },
       body: `<div class="row2"><label class="field"><span>Produk</span><select name="product">${list.map((p) =>
           `<option value="${esc(p.code)}"${p === pick ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
         <label class="field"><span>Bahasa</span><select name="lang"><option value="id">Indonesia (Rupiah)</option><option value="en">English (Dolar)</option></select></label></div>
-        <label class="field"><span>Nomor WhatsApp pembeli <em class="faint">(untuk Buka WhatsApp)</em></span><input type="tel" name="wa" inputmode="tel" placeholder="081234567890"></label>
+        <label class="field"><span>Nomor WhatsApp pembeli <em class="faint">(untuk Buka WhatsApp)</em></span><input type="tel" name="wa" inputmode="tel" placeholder="0812… atau +kode negara"></label>
         <label class="field"><span>Pesan</span><textarea name="text" rows="12"></textarea>
           <div class="help">Boleh diubah sebelum dikirim. Isi bawaannya diatur di Pengaturan → Template WhatsApp.</div></label>`,
       buttons: [{ label: "Tutup", value: null }, { label: "Salin pesan", value: "copy" },
@@ -699,6 +735,7 @@ Thank you for helping make Dzerofour better!` },
         const el = form.elements;
         const draw = () => { const p = list.find((x) => x.code === el.product.value); el.text.value = linkOrderText(p, el.lang.value); };
         el.product.onchange = draw; el.lang.onchange = draw; draw();
+        bindWaHint(el.wa);
       },
     });
     if (!r) return;
@@ -2387,7 +2424,7 @@ Thank you for helping make Dzerofour better!` },
     const r = await modal({
       title: "Kirim cara lapor bug", wide: true,
       body: `<div class="row2"><label class="field"><span>Bahasa</span><select name="lang"><option value="id">Indonesia</option><option value="en">English</option></select></label>
-        <label class="field"><span>Nomor WhatsApp <em class="faint">(untuk Buka WhatsApp)</em></span><input type="tel" name="wa" inputmode="tel" placeholder="081234567890"></label></div>
+        <label class="field"><span>Nomor WhatsApp <em class="faint">(untuk Buka WhatsApp)</em></span><input type="tel" name="wa" inputmode="tel" placeholder="0812… atau +kode negara"></label></div>
         <label class="field"><span>Pesan</span><textarea name="text" rows="9"></textarea></label>`,
       buttons: [{ label: "Tutup", value: null }, { label: "Salin pesan", value: "copy" },
         { label: "Buka WhatsApp", value: "wa", cls: "wa", submit: true, validate: (d) => (waNumber(d.wa) ? "" : "Isi nomor WhatsApp, atau pakai Salin pesan.") }],
@@ -2395,6 +2432,7 @@ Thank you for helping make Dzerofour better!` },
         const el = form.elements;
         const draw = () => { el.text.value = tpl("link_lapor", { link_paket: setting("report_kit_url") || "", link_form_laporan: setting("report_form_url") || "" }, el.lang.value); };
         el.lang.onchange = draw; draw();
+        bindWaHint(el.wa);
       },
     });
     if (!r) return;
@@ -3186,7 +3224,7 @@ Thank you for helping make Dzerofour better!` },
   // ════════════════════════════════════════════════════════ versi baru
   // BUILD sama dengan isi version.json dan ?v= di index.html; ketiganya diganti bersama setiap panel diperbarui.
   // Panel memeriksa version.json (tanpa cache) saat dibuka, saat kembali ke tab, dan tiap 10 menit.
-  const BUILD = "2026-12-09e";
+  const BUILD = "2026-12-10a";
   let updateShown = false;
   async function checkVersion() {
     if (updateShown || document.hidden) return;
